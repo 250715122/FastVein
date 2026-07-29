@@ -17,6 +17,8 @@ interface CodePanelProps {
 function langOf(path: string): string {
   if (path.endsWith(".py")) return "python";
   if (path.endsWith(".java")) return "java";
+  if (path.endsWith(".ts") || path.endsWith(".tsx")) return "typescript";
+  if (/\.(js|jsx|mjs|cjs)$/.test(path)) return "javascript";
   if (path.endsWith(".md")) return "markdown";
   return "plaintext";
 }

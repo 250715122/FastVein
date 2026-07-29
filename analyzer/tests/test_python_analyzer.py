@@ -61,6 +61,18 @@ def test_annotation_heuristic_call(sample_analysis):
     assert hits[0].get("confidence") == "heuristic"
 
 
+def test_local_type_propagation(sample_analysis):
+    """u = User(...) 后 u.greet():AST 局部类型传播,默认模式即可解析。"""
+    edges = _edges(sample_analysis)
+    assert ("main.py::local_flow", "pkg/models.py::User.greet", "call") in edges
+
+
+def test_jedi_deep_call(sample_analysis_deep):
+    """u = make_default()(工厂函数无注解)后 u.persist():仅 jedi 深度模式可解析。"""
+    edges = _edges(sample_analysis_deep)
+    assert ("main.py::jedi_flow", "pkg/models.py::User.persist", "call") in edges
+
+
 def test_position_index_and_hashes(sample_analysis):
     pos = sample_analysis["position_index"]
     assert "pkg/models.py" in pos

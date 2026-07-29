@@ -9,11 +9,17 @@
 from __future__ import annotations
 
 import ast
+import builtins
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .model import Analysis, Edge, Node
 from .store import compute_file_hashes
+
+_BUILTIN_NAMES = frozenset(dir(builtins))
+
+# jedi 推断的调用点数量上限(超大项目防止分析时间爆炸)
+_JEDI_BUDGET = 4000
 
 SKIP_DIRS = {
     ".git",
@@ -161,8 +167,9 @@ class _ModuleInfo:
 
 
 class PythonAnalyzer:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, deep: bool = False):
         self.root = root.resolve()
+        self.deep = deep  # 是否用 jedi 对未解析调用做类型推断兜底
         self.modules: dict[str, _ModuleInfo] = {}  # rel_path -> info
         self.by_dotted: dict[str, _ModuleInfo] = {}  # import 名 -> info
         self.class_methods: dict[str, dict[str, str]] = {}  # 类节点 id -> {方法名: 节点 id}
@@ -171,12 +178,20 @@ class PythonAnalyzer:
         self.position_index: dict[str, list[dict]] = {}
         self.node_count = 0
         self.entrypoints: list[dict] = []
+        # 符号表启发式未能解析的调用点:(模块, 源节点id, 行, 列)
+        self.unresolved_calls: list[tuple[_ModuleInfo, str, int, int]] = []
 
     # ---------- 入口 ----------
 
-    def analyze(self) -> Analysis:
+    def analyze(self, on_progress=None) -> Analysis:
+        def rep(msg: str, pct: float | None = None) -> None:
+            if on_progress:
+                on_progress(msg, pct)
+
         files = _discover_py_files(self.root)
-        for f in files:
+        for i, f in enumerate(files):
+            if i % 50 == 0:
+                rep(f"解析文件 {i + 1}/{len(files)}", 40 * (i + 1) / max(len(files), 1))
             info = _ModuleInfo(f, self.root)
             try:
                 source = f.read_text(encoding="utf-8", errors="replace")
@@ -186,19 +201,25 @@ class PythonAnalyzer:
             self.modules[info.rel] = info
             self.by_dotted.setdefault(info.dotted, info)
 
+        rep("构建结构树与符号表…", 45)
         tree = self._build_tree()  # 第一遍:结构树 + 符号表
+        rep("解析 import / 继承…", 60)
         for info in self.modules.values():  # 第二遍 a:import 绑定 + import/inherit 边
             if info.tree is not None:
                 self._resolve_imports(info)
         for info in self.modules.values():
             if info.tree is not None:
                 self._resolve_inherits(info)
+        rep("解析调用关系…", 75)
         for info in self.modules.values():  # 第二遍 b:call 边(需要完整继承信息)
             if info.tree is not None:
                 self._resolve_calls(info)
         for info in self.modules.values():  # 第三遍:Django urls.py 入口(需要 import 绑定)
             if info.tree is not None and info.rel.endswith("urls.py"):
                 self._collect_django_urls(info)
+        if self.deep:
+            rep("jedi 深度类型推断…", 85)
+            self._jedi_pass()  # 第四遍:jedi 类型推断兜底(可选)
 
         edges = sorted(self.edges.values(), key=lambda e: (e.source, e.target, e.type))
         return Analysis(
@@ -484,6 +505,7 @@ class PythonAnalyzer:
                 self.scope: list[str] = []  # 函数/类 qual 栈
                 self.func_stack: list[str] = []  # 最近的函数节点 id
                 self.class_stack: list[str] = []  # 最近的类节点 id
+                self.unresolved: list[tuple[str, int, int]] = []
 
             def _qual(self, name: str) -> str:
                 return ".".join(self.scope + [name]) if self.scope else name
@@ -517,6 +539,18 @@ class PythonAnalyzer:
             visit_FunctionDef = _visit_func
             visit_AsyncFunctionDef = _visit_func
 
+            def visit_Assign(self, node: ast.Assign) -> None:
+                """局部类型传播:x = ClassName(...) 后,x.method() 可按该类解析。"""
+                if (
+                    len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and isinstance(node.value, ast.Call)
+                ):
+                    cid = analyzer._resolve_class_ref(info, node.value.func)
+                    if cid:
+                        info.bindings[node.targets[0].id] = ("type", cid)
+                self.generic_visit(node)
+
             def visit_Call(self, node: ast.Call) -> None:
                 source = self.func_stack[-1] if self.func_stack else info.rel
                 resolved = self._resolve_target(node.func)
@@ -524,7 +558,19 @@ class PythonAnalyzer:
                     target, conf = resolved
                     if target != source:
                         analyzer._add_edge(source, target, "call", conf)
+                else:
+                    self._record_unresolved(source, node.func)
                 self.generic_visit(node)
+
+            def _record_unresolved(self, source: str, func: ast.expr) -> None:
+                """记下符号表解析不了的调用点,留给 jedi 兜底(跳过内建函数)。"""
+                if isinstance(func, ast.Name):
+                    if func.id in _BUILTIN_NAMES:
+                        return
+                    self.unresolved.append((source, func.lineno, func.col_offset + 1))
+                elif isinstance(func, ast.Attribute) and func.end_lineno and func.end_col_offset:
+                    # 定位到属性名内部(末列减 1),jedi 才会推断该属性
+                    self.unresolved.append((source, func.end_lineno, func.end_col_offset - 1))
 
             def _resolve_target(self, func: ast.expr) -> tuple[str, str] | None:
                 """返回 (节点id, confidence) 或 None。"""
@@ -575,7 +621,65 @@ class PythonAnalyzer:
                                 return sym, "heuristic"
                 return None
 
-        Visitor().visit(info.tree)
+        v = Visitor()
+        v.visit(info.tree)
+        for source, line, col in v.unresolved:
+            self.unresolved_calls.append((info, source, line, col))
+
+    # ---------- 第四遍:jedi 类型推断兜底 ----------
+
+    def _jedi_pass(self) -> None:
+        """对符号表启发式未解析的调用点做 jedi 推断。
+
+        只接受推断结果唯一且落在项目内已知节点上的情况(宁缺毋滥);
+        jedi 未安装或单点推断失败都静默跳过,不影响主流程。
+        """
+        if not self.unresolved_calls:
+            return
+        try:
+            import jedi
+        except ImportError:
+            return
+
+        # 定义行 -> 节点 id 的精确映射(函数/类定义的 def/class 行)
+        def_line_map: dict[tuple[str, int], str] = {}
+        for rel, entries in self.position_index.items():
+            for e in entries:
+                def_line_map.setdefault((rel, e["start"]), e["node"])
+
+        project = jedi.Project(path=str(self.root))
+        scripts: dict[str, object] = {}
+        budget = _JEDI_BUDGET
+        for info, source, line, col in self.unresolved_calls:
+            if budget <= 0:
+                break
+            script = scripts.get(info.rel)
+            if script is None:
+                try:
+                    script = jedi.Script(path=str(info.file), project=project)
+                except Exception:
+                    script = False
+                scripts[info.rel] = script
+            if script is False:
+                continue
+            budget -= 1
+            try:
+                defs = script.infer(line, col)
+            except Exception:
+                continue
+            targets: set[str] = set()
+            for d in defs:
+                if d.module_path is None or d.line is None:
+                    continue
+                try:
+                    rel = d.module_path.resolve().relative_to(self.root).as_posix()
+                except ValueError:
+                    continue  # 项目外(标准库/第三方)
+                node_id = def_line_map.get((rel, d.line))
+                if node_id:
+                    targets.add(node_id)
+            if len(targets) == 1:  # 推断歧义时放弃,不出可疑边
+                self._add_edge(source, targets.pop(), "call", "certain")
 
     # ---------- 工具 ----------
 
@@ -597,5 +701,6 @@ class PythonAnalyzer:
             )
 
 
-def analyze_python_project(root: str | Path) -> Analysis:
-    return PythonAnalyzer(Path(root)).analyze()
+def analyze_python_project(root: str | Path, deep: bool = False, on_progress=None) -> Analysis:
+    """deep=True 时启用 jedi 类型推断兜底(解析率更高但明显更慢,默认关闭)。"""
+    return PythonAnalyzer(Path(root), deep=deep).analyze(on_progress=on_progress)

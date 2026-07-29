@@ -17,7 +17,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+from .runtime import app_dir
+
+BASE_DIR = app_dir()
 DATA_DIR = BASE_DIR / "data"
 PROJECTS_DIR = DATA_DIR / "projects"
 INDEX_FILE = DATA_DIR / "index.json"
@@ -55,9 +57,16 @@ def slugify(name: str, root: str) -> str:
     return f"{base}-{digest}"
 
 
+LANG_EXTS: dict[str, set[str]] = {
+    "python": {".py"},
+    "java": {".java"},
+    "typescript": {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"},
+}
+
+
 def compute_file_hashes(root: Path, language: str) -> dict[str, str]:
     """相对路径 -> mtime_ns:size。用于过期检测与增量判断。"""
-    exts = {".py"} if language == "python" else {".java"}
+    exts = LANG_EXTS.get(language, {".py"})
     out: dict[str, str] = {}
     root = root.resolve()
 

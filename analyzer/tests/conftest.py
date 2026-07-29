@@ -14,5 +14,11 @@ def sample_root() -> Path:
 
 @pytest.fixture(scope="session")
 def sample_analysis(sample_root: Path) -> dict:
-    """对固定样例项目跑一次完整 Python 分析。"""
+    """对固定样例项目跑一次完整 Python 分析(默认模式)。"""
     return analyze_python_project(sample_root).to_dict()
+
+
+@pytest.fixture(scope="session")
+def sample_analysis_deep(sample_root: Path) -> dict:
+    """深度模式(jedi 类型推断兜底)。"""
+    return analyze_python_project(sample_root, deep=True).to_dict()

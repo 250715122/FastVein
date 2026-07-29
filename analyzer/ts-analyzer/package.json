@@ -1,0 +1,10 @@
+{
+  "name": "codemap-ts-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CodeMap TypeScript/JavaScript 静态分析器(TS Compiler API,输出与 Python/Java 分析器同构的 analysis.json)",
+  "dependencies": {
+    "typescript": "^5.5.0"
+  }
+}

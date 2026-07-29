@@ -14,6 +14,11 @@ def notify(user: User):
     return user.greet()
 
 
+def make_default():
+    # 无返回类型注解:调用方拿到的类型只有 jedi 能推断
+    return create_user("default")
+
+
 def unused_helper(x):
     # 故意无人调用:体检面板的"疑似死代码"样例
     return x * 2
