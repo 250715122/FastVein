@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/model.ts","./src/types.ts","./src/ai/aidrawer.tsx","./src/code/codepanel.tsx","./src/components/landing.tsx","./src/components/stalebanner.tsx","./src/components/topbar.tsx","./src/graph/filterbar.tsx","./src/graph/graphpanel.tsx","./src/graph/layout.ts","./src/store/appstore.ts"],"version":"5.9.3"}

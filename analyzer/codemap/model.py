@@ -1,0 +1,96 @@
+"""analysis.json 的数据模型。
+
+设计要点(见 设计方案.md 第 3 节):
+- 结构树为递归树,深度由代码真实包含关系决定;
+- 边只挂在叶子级(module/class/function),视图层向上聚合;
+- 节点 id = 相对路径::限定名,重分析后保持稳定。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+SCHEMA_VERSION = 1
+
+
+@dataclass
+class Node:
+    id: str
+    kind: str  # project | package | module | class | function
+    name: str
+    path: str = ""  # 相对仓库根的文件/目录路径
+    start_line: int | None = None
+    end_line: int | None = None
+    signature: str | None = None
+    docstring: str | None = None
+    children: list[Node] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"id": self.id, "kind": self.kind, "name": self.name}
+        if self.path:
+            d["path"] = self.path
+        if self.start_line is not None:
+            d["start_line"] = self.start_line
+        if self.end_line is not None:
+            d["end_line"] = self.end_line
+        if self.signature:
+            d["signature"] = self.signature
+        if self.docstring:
+            d["docstring"] = self.docstring
+        d["children"] = [c.to_dict() for c in self.children]
+        return d
+
+
+@dataclass
+class Edge:
+    source: str
+    target: str
+    type: str  # call | import | inherit
+    weight: int = 1
+    confidence: str = "certain"  # certain | heuristic
+
+    def key(self) -> tuple[str, str, str]:
+        return (self.source, self.target, self.type)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {
+            "source": self.source,
+            "target": self.target,
+            "type": self.type,
+            "weight": self.weight,
+        }
+        if self.confidence and self.confidence != "certain":
+            d["confidence"] = self.confidence
+        return d
+
+
+@dataclass
+class Analysis:
+    project_name: str
+    project_root: str  # 绝对路径(IDE 跳转用)
+    language: str
+    analyzed_at: str
+    tree: Node = None  # type: ignore[assignment]
+    edges: list[Edge] = field(default_factory=list)
+    # 文件相对路径 -> [{start, end, node}],按 start 升序,用于 码->图 反向联动
+    position_index: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    stats: dict[str, int] = field(default_factory=dict)
+    file_hashes: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "project": {
+                "name": self.project_name,
+                "root": self.project_root,
+                "language": self.language,
+                "analyzed_at": self.analyzed_at,
+                "stats": self.stats,
+            },
+            "tree": self.tree.to_dict() if self.tree else None,
+            "edges": [e.to_dict() for e in self.edges],
+            "position_index": self.position_index,
+            "file_hashes": self.file_hashes,
+            "ai": {"overview_md": None, "entries": [], "annotations": {}},
+        }

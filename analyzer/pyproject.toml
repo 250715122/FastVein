@@ -1,0 +1,22 @@
+[project]
+name = "codemap-analyzer"
+version = "0.1.0"
+description = "CodeMap 静态分析后端"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = ["data", "java-analyzer", "tests/fixtures"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = [
+    "SIM105", # try/except/pass 在降级场景下更直观
+]
+
+[tool.ruff.lint.per-file-ignores]
+"codemap/ai.py" = ["E501"] # LLM 提示词为自然语言长句,拆行反而难读
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

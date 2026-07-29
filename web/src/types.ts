@@ -1,0 +1,98 @@
+export type NodeKind = "project" | "package" | "module" | "class" | "function";
+
+export interface TreeNode {
+  id: string;
+  kind: NodeKind;
+  name: string;
+  path?: string;
+  start_line?: number;
+  end_line?: number;
+  signature?: string;
+  docstring?: string;
+  children: TreeNode[];
+}
+
+export type EdgeType = "call" | "import" | "inherit";
+export type EdgeConfidence = "certain" | "heuristic";
+
+export interface RawEdge {
+  source: string;
+  target: string;
+  type: EdgeType;
+  weight: number;
+  confidence?: EdgeConfidence;
+}
+
+export interface PositionEntry {
+  start: number;
+  end: number;
+  node: string;
+}
+
+export interface AiEntry {
+  feature: string;
+  node: string;
+  reason: string;
+}
+
+export interface AiState {
+  overview_md: string | null;
+  entries: AiEntry[];
+  annotations: Record<string, string>;
+}
+
+export interface Analysis {
+  schema_version: number;
+  project: {
+    id?: string;
+    name: string;
+    root: string;
+    language: string;
+    analyzed_at: string;
+    stats: { files: number; nodes: number; edges: number };
+    classpath_jars?: number;
+  };
+  tree: TreeNode;
+  edges: RawEdge[];
+  position_index: Record<string, PositionEntry[]>;
+  file_hashes?: Record<string, string>;
+  ai?: AiState;
+}
+
+export interface FileContent {
+  path: string;
+  abs_path: string;
+  content: string;
+}
+
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  root: string;
+  language: string;
+  analyzed_at?: string;
+  stats?: { files: number; nodes: number; edges: number };
+}
+
+export interface Staleness {
+  stale: boolean;
+  reason?: string;
+  changed: string[];
+  removed: string[];
+  added: string[];
+  changed_count?: number;
+  removed_count?: number;
+  added_count?: number;
+}
+
+export type ViewMode = "structure" | "callchain";
+
+export interface GraphFilters {
+  hideNoise: boolean; // 隐藏 test/docs/example
+  showCall: boolean;
+  showImport: boolean;
+  showInherit: boolean;
+  egoOnly: boolean; // 只显示与选中节点相关的边
+  hideHeuristic: boolean; // 隐藏启发式边
+  callDepth: number; // 调用链深度
+}

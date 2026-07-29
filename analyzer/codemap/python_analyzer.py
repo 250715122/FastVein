@@ -1,0 +1,489 @@
+"""Python 静态分析器:纯 ast,零 LLM。
+
+产出(见 设计方案.md 第 4.1 节):
+- 结构树:目录(package) -> 文件(module) -> 类 -> 函数/方法(含嵌套);
+- import 边(仅项目内部)、inherit 边、call 边(符号表启发式,宁缺毋滥);
+- 位置索引(码->图 反向联动)。
+"""
+
+from __future__ import annotations
+
+import ast
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .model import Analysis, Edge, Node
+from .store import compute_file_hashes
+
+SKIP_DIRS = {
+    ".git",
+    ".hg",
+    ".svn",
+    ".idea",
+    ".vscode",
+    "__pycache__",
+    "venv",
+    ".venv",
+    "env",
+    ".env",
+    "node_modules",
+    "build",
+    "dist",
+    ".tox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "site-packages",
+    "eggs",
+    ".eggs",
+}
+
+
+def _rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _discover_py_files(root: Path) -> list[Path]:
+    result: list[Path] = []
+
+    def walk(d: Path) -> None:
+        try:
+            entries = sorted(d.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for p in entries:
+            if p.is_dir():
+                if p.name not in SKIP_DIRS and not p.name.startswith("."):
+                    walk(p)
+            elif p.suffix == ".py":
+                result.append(p)
+
+    walk(root)
+    return result
+
+
+def _import_name(file: Path, root: Path) -> str:
+    """推断模块的 import 名(处理 src-layout):沿 __init__.py 链向上找包根。"""
+    parts: list[str] = []
+    d = file.parent
+    while d != root and (d / "__init__.py").exists():
+        parts.insert(0, d.name)
+        d = d.parent
+    if not parts:
+        # 无包结构:退化为相对仓库根的点分路径
+        rel_parts = list(file.relative_to(root).parts)
+        stem = rel_parts[-1][:-3]
+        if stem == "__init__":
+            return ".".join(rel_parts[:-1]) if len(rel_parts) > 1 else stem
+        return ".".join(rel_parts[:-1] + [stem])
+    stem = file.stem
+    if stem == "__init__":
+        return ".".join(parts)
+    return ".".join(parts + [stem])
+
+
+class _ModuleInfo:
+    def __init__(self, file: Path, root: Path):
+        self.file = file
+        self.rel = _rel(file, root)
+        self.dotted = _import_name(file, root)
+        self.tree: ast.Module | None = None
+        self.node: Node | None = None
+        # 顶层符号名 -> 节点 id(函数与类)
+        self.symbols: dict[str, str] = {}
+        # 本模块名字绑定:name -> ("module", dotted) | ("symbol", node_id)
+        self.bindings: dict[str, tuple[str, str]] = {}
+
+
+class PythonAnalyzer:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.modules: dict[str, _ModuleInfo] = {}  # rel_path -> info
+        self.by_dotted: dict[str, _ModuleInfo] = {}  # import 名 -> info
+        self.class_methods: dict[str, dict[str, str]] = {}  # 类节点 id -> {方法名: 节点 id}
+        self.class_bases: dict[str, list[str]] = {}  # 类节点 id -> [基类节点 id](项目内)
+        self.edges: dict[tuple[str, str, str], Edge] = {}
+        self.position_index: dict[str, list[dict]] = {}
+        self.node_count = 0
+
+    # ---------- 入口 ----------
+
+    def analyze(self) -> Analysis:
+        files = _discover_py_files(self.root)
+        for f in files:
+            info = _ModuleInfo(f, self.root)
+            try:
+                source = f.read_text(encoding="utf-8", errors="replace")
+                info.tree = ast.parse(source)
+            except SyntaxError:
+                info.tree = None
+            self.modules[info.rel] = info
+            self.by_dotted.setdefault(info.dotted, info)
+
+        tree = self._build_tree()  # 第一遍:结构树 + 符号表
+        for info in self.modules.values():  # 第二遍 a:import 绑定 + import/inherit 边
+            if info.tree is not None:
+                self._resolve_imports(info)
+        for info in self.modules.values():
+            if info.tree is not None:
+                self._resolve_inherits(info)
+        for info in self.modules.values():  # 第二遍 b:call 边(需要完整继承信息)
+            if info.tree is not None:
+                self._resolve_calls(info)
+
+        edges = sorted(self.edges.values(), key=lambda e: (e.source, e.target, e.type))
+        return Analysis(
+            project_name=self.root.name,
+            project_root=str(self.root),
+            language="python",
+            analyzed_at=datetime.now(UTC).astimezone().isoformat(timespec="seconds"),
+            tree=tree,
+            edges=edges,
+            position_index=self.position_index,
+            stats={
+                "files": len(self.modules),
+                "nodes": self.node_count,
+                "edges": len(edges),
+            },
+            file_hashes=compute_file_hashes(self.root, "python"),
+        )
+
+    # ---------- 第一遍:结构树 ----------
+
+    def _build_tree(self) -> Node:
+        root_node = Node(id="root", kind="project", name=self.root.name, path="")
+        dir_nodes: dict[str, Node] = {"": root_node}
+
+        def dir_node_for(rel_dir: str) -> Node:
+            if rel_dir in dir_nodes:
+                return dir_nodes[rel_dir]
+            parent_rel = rel_dir.rsplit("/", 1)[0] if "/" in rel_dir else ""
+            parent = dir_node_for(parent_rel)
+            node = Node(id=rel_dir, kind="package", name=rel_dir.rsplit("/", 1)[-1], path=rel_dir)
+            parent.children.append(node)
+            dir_nodes[rel_dir] = node
+            self.node_count += 1
+            return node
+
+        for rel in sorted(self.modules.keys()):
+            info = self.modules[rel]
+            parent_rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            parent = dir_node_for(parent_rel)
+            end_line = None
+            if info.tree is not None and info.tree.body:
+                end_line = max((getattr(s, "end_lineno", 0) or 0) for s in info.tree.body)
+            mod_node = Node(
+                id=rel,
+                kind="module",
+                name=rel.rsplit("/", 1)[-1],
+                path=rel,
+                start_line=1,
+                end_line=end_line,
+                docstring=ast.get_docstring(info.tree) if info.tree else None,
+            )
+            parent.children.append(mod_node)
+            info.node = mod_node
+            self.node_count += 1
+
+            index: list[dict] = []
+            if info.tree is not None:
+                self._collect_defs(
+                    info, info.tree.body, mod_node, qual="", class_id=None, index=index
+                )
+            index.sort(key=lambda x: (x["start"], -x["end"]))
+            self.position_index[rel] = index
+
+        return root_node
+
+    def _collect_defs(
+        self,
+        info: _ModuleInfo,
+        body: list[ast.stmt],
+        parent: Node,
+        qual: str,
+        class_id: str | None,
+        index: list[dict],
+    ) -> None:
+        for stmt in body:
+            if isinstance(stmt, ast.ClassDef):
+                q = f"{qual}.{stmt.name}" if qual else stmt.name
+                node_id = f"{info.rel}::{q}"
+                node = Node(
+                    id=node_id,
+                    kind="class",
+                    name=stmt.name,
+                    path=info.rel,
+                    start_line=stmt.lineno,
+                    end_line=stmt.end_lineno,
+                    docstring=ast.get_docstring(stmt),
+                )
+                parent.children.append(node)
+                self.node_count += 1
+                index.append(
+                    {"start": stmt.lineno, "end": stmt.end_lineno or stmt.lineno, "node": node_id}
+                )
+                if not qual:  # 仅顶层类进模块符号表
+                    info.symbols[stmt.name] = node_id
+                self.class_methods.setdefault(node_id, {})
+                self._collect_defs(info, stmt.body, node, q, node_id, index)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                q = f"{qual}.{stmt.name}" if qual else stmt.name
+                node_id = f"{info.rel}::{q}"
+                try:
+                    sig = f"def {stmt.name}({ast.unparse(stmt.args)})"
+                    if stmt.returns is not None:
+                        sig += f" -> {ast.unparse(stmt.returns)}"
+                except Exception:
+                    sig = f"def {stmt.name}(...)"
+                node = Node(
+                    id=node_id,
+                    kind="function",
+                    name=stmt.name,
+                    path=info.rel,
+                    start_line=stmt.lineno,
+                    end_line=stmt.end_lineno,
+                    signature=sig,
+                    docstring=ast.get_docstring(stmt),
+                )
+                parent.children.append(node)
+                self.node_count += 1
+                index.append(
+                    {"start": stmt.lineno, "end": stmt.end_lineno or stmt.lineno, "node": node_id}
+                )
+                if not qual:
+                    info.symbols[stmt.name] = node_id
+                if class_id is not None:
+                    self.class_methods[class_id][stmt.name] = node_id
+                # 嵌套定义:qual 延续,但不再属于外层类的方法表
+                self._collect_defs(info, stmt.body, node, q, None, index)
+
+    # ---------- 第二遍 a:import ----------
+
+    def _resolve_relative(self, info: _ModuleInfo, level: int, module: str) -> str:
+        """把相对导入还原为绝对 import 名。"""
+        base = info.dotted.split(".")
+        if info.file.stem != "__init__":
+            base = base[:-1]
+        drop = level - 1
+        if drop:
+            base = base[:-drop] if drop <= len(base) else []
+        return ".".join(base + ([module] if module else []))
+
+    def _resolve_imports(self, info: _ModuleInfo) -> None:
+        for stmt in ast.walk(info.tree):
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    target = self.by_dotted.get(alias.name)
+                    if target is not None:
+                        self._add_edge(info.rel, target.rel, "import")
+                    if alias.asname:
+                        info.bindings[alias.asname] = ("module", alias.name)
+                    else:
+                        top = alias.name.split(".")[0]
+                        info.bindings[top] = ("module", top)
+            elif isinstance(stmt, ast.ImportFrom):
+                module = stmt.module or ""
+                if stmt.level:
+                    module = self._resolve_relative(info, stmt.level, module)
+                mod_info = self.by_dotted.get(module)
+                for alias in stmt.names:
+                    bound = alias.asname or alias.name
+                    # from m import x:x 可能是子模块,也可能是 m 内的符号
+                    sub = self.by_dotted.get(f"{module}.{alias.name}" if module else alias.name)
+                    if sub is not None:
+                        self._add_edge(info.rel, sub.rel, "import")
+                        info.bindings[bound] = ("module", sub.dotted)
+                    elif mod_info is not None:
+                        self._add_edge(info.rel, mod_info.rel, "import")
+                        sym = mod_info.symbols.get(alias.name)
+                        if sym:
+                            info.bindings[bound] = ("symbol", sym)
+
+    # ---------- 第二遍 a:inherit ----------
+
+    def _resolve_class_ref(self, info: _ModuleInfo, expr: ast.expr) -> str | None:
+        """把基类/调用目标表达式解析成项目内的类节点 id。"""
+        if isinstance(expr, ast.Name):
+            b = info.bindings.get(expr.id)
+            if b and b[0] == "symbol" and b[1] in self.class_methods:
+                return b[1]
+            sym = info.symbols.get(expr.id)
+            if sym and sym in self.class_methods:
+                return sym
+        elif isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            b = info.bindings.get(expr.value.id)
+            if b and b[0] == "module":
+                mod = self.by_dotted.get(b[1])
+                if mod:
+                    sym = mod.symbols.get(expr.attr)
+                    if sym and sym in self.class_methods:
+                        return sym
+        return None
+
+    def _resolve_inherits(self, info: _ModuleInfo) -> None:
+        for stmt in ast.walk(info.tree):
+            if isinstance(stmt, ast.ClassDef):
+                child_id = self._find_class_id(info, stmt)
+                if child_id is None:
+                    continue
+                for base in stmt.bases:
+                    base_id = self._resolve_class_ref(info, base)
+                    if base_id:
+                        self._add_edge(child_id, base_id, "inherit")
+                        self.class_bases.setdefault(child_id, []).append(base_id)
+
+    def _find_class_id(self, info: _ModuleInfo, stmt: ast.ClassDef) -> str | None:
+        for cid in self.class_methods:
+            if cid.startswith(info.rel + "::") and (
+                cid.endswith("." + stmt.name) or cid == f"{info.rel}::{stmt.name}"
+            ):
+                # 用行号精确匹配,避免同名类混淆
+                entry = next(
+                    (
+                        e
+                        for e in self.position_index.get(info.rel, [])
+                        if e["node"] == cid and e["start"] == stmt.lineno
+                    ),
+                    None,
+                )
+                if entry:
+                    return cid
+        return None
+
+    # ---------- 第二遍 b:call ----------
+
+    def _lookup_method(self, class_id: str, name: str, depth: int = 0) -> str | None:
+        if depth > 8:
+            return None
+        m = self.class_methods.get(class_id, {}).get(name)
+        if m:
+            return m
+        for base in self.class_bases.get(class_id, []):
+            found = self._lookup_method(base, name, depth + 1)
+            if found:
+                return found
+        return None
+
+    def _resolve_calls(self, info: _ModuleInfo) -> None:
+        analyzer = self
+
+        class Visitor(ast.NodeVisitor):
+            def __init__(self) -> None:
+                self.scope: list[str] = []  # 函数/类 qual 栈
+                self.func_stack: list[str] = []  # 最近的函数节点 id
+                self.class_stack: list[str] = []  # 最近的类节点 id
+
+            def _qual(self, name: str) -> str:
+                return ".".join(self.scope + [name]) if self.scope else name
+
+            def visit_ClassDef(self, node: ast.ClassDef) -> None:
+                cid = f"{info.rel}::{self._qual(node.name)}"
+                self.scope.append(node.name)
+                self.class_stack.append(cid)
+                self.generic_visit(node)
+                self.class_stack.pop()
+                self.scope.pop()
+
+            def _visit_func(self, node) -> None:
+                self._bind_annotations(node)
+                fid = f"{info.rel}::{self._qual(node.name)}"
+                self.scope.append(node.name)
+                self.func_stack.append(fid)
+                self.generic_visit(node)
+                self.func_stack.pop()
+                self.scope.pop()
+
+            def _bind_annotations(self, node) -> None:
+                """把参数类型注解绑定为 type → 类节点,供后续启发式解析。"""
+                for arg in list(node.args.args) + list(node.args.kwonlyargs):
+                    if arg.annotation is None:
+                        continue
+                    cid = analyzer._resolve_class_ref(info, arg.annotation)
+                    if cid:
+                        info.bindings[arg.arg] = ("type", cid)
+
+            visit_FunctionDef = _visit_func
+            visit_AsyncFunctionDef = _visit_func
+
+            def visit_Call(self, node: ast.Call) -> None:
+                source = self.func_stack[-1] if self.func_stack else info.rel
+                resolved = self._resolve_target(node.func)
+                if resolved:
+                    target, conf = resolved
+                    if target != source:
+                        analyzer._add_edge(source, target, "call", conf)
+                self.generic_visit(node)
+
+            def _resolve_target(self, func: ast.expr) -> tuple[str, str] | None:
+                """返回 (节点id, confidence) 或 None。"""
+                if isinstance(func, ast.Name):
+                    b = info.bindings.get(func.id)
+                    if b and b[0] == "symbol":
+                        return b[1], "certain"
+                    sym = info.symbols.get(func.id)
+                    if sym:
+                        return sym, "certain"
+                elif isinstance(func, ast.Attribute):
+                    val, attr = func.value, func.attr
+                    if isinstance(val, ast.Name):
+                        if val.id in ("self", "cls") and self.class_stack:
+                            m = analyzer._lookup_method(self.class_stack[-1], attr)
+                            if m:
+                                return m, "certain"
+                        b = info.bindings.get(val.id)
+                        if b:
+                            if b[0] == "module":
+                                mod = analyzer.by_dotted.get(b[1])
+                                if mod:
+                                    sym = mod.symbols.get(attr)
+                                    if sym:
+                                        return sym, "certain"
+                            elif b[0] == "symbol" and b[1] in analyzer.class_methods:
+                                m = analyzer._lookup_method(b[1], attr)
+                                if m:
+                                    return m, "certain"
+                            elif b[0] == "type" and b[1] in analyzer.class_methods:
+                                m = analyzer._lookup_method(b[1], attr)
+                                if m:
+                                    return m, "heuristic"
+                        sym = info.symbols.get(val.id)
+                        if sym and sym in analyzer.class_methods:
+                            m = analyzer._lookup_method(sym, attr)
+                            if m:
+                                return m, "certain"
+                    else:
+                        try:
+                            dotted = ast.unparse(val)
+                        except Exception:
+                            return None
+                        mod = analyzer.by_dotted.get(dotted)
+                        if mod:
+                            sym = mod.symbols.get(attr)
+                            if sym:
+                                return sym, "heuristic"
+                return None
+
+        Visitor().visit(info.tree)
+
+    # ---------- 工具 ----------
+
+    def _add_edge(self, source: str, target: str, type_: str, confidence: str = "certain") -> None:
+        if source == target:
+            return
+        key = (source, target, type_)
+        if key in self.edges:
+            self.edges[key].weight += 1
+            # 一旦出现某些确定边,整体升为 certain
+            if confidence == "certain":
+                self.edges[key].confidence = "certain"
+        else:
+            self.edges[key] = Edge(
+                source=source,
+                target=target,
+                type=type_,
+                confidence=confidence,
+            )
+
+
+def analyze_python_project(root: str | Path) -> Analysis:
+    return PythonAnalyzer(Path(root)).analyze()

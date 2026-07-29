@@ -1,0 +1,139 @@
+import { useMemo } from "react";
+import { kindIcon, pathFromRoot } from "../model";
+import { useAppStore } from "../store/appStore";
+import type { TreeNode } from "../types";
+
+export default function TopBar() {
+  const analysis = useAppStore((s) => s.analysis);
+  const idx = useAppStore((s) => s.idx);
+  const mode = useAppStore((s) => s.mode);
+  const focusId = useAppStore((s) => s.focusId);
+  const selectedId = useAppStore((s) => s.selectedId);
+  const query = useAppStore((s) => s.query);
+  const projects = useAppStore((s) => s.projects);
+
+  const setQuery = useAppStore((s) => s.setQuery);
+  const setMode = useAppStore((s) => s.setMode);
+  const setFocusId = useAppStore((s) => s.setFocusId);
+  const gotoNode = useAppStore((s) => s.gotoNode);
+  const switchProject = useAppStore((s) => s.switchProject);
+  const startNewProject = useAppStore((s) => s.startNewProject);
+  const openOverview = useAppStore((s) => s.openOverview);
+  const openExplain = useAppStore((s) => s.openExplain);
+
+  const breadcrumb = useMemo(
+    () => (idx && mode === "structure" ? pathFromRoot(focusId, idx) : []),
+    [idx, focusId, mode],
+  );
+
+  const searchResults = useMemo(() => {
+    if (!idx || query.trim().length < 2) return [];
+    const q = query.trim().toLowerCase();
+    const out: TreeNode[] = [];
+    for (const n of idx.nodeMap.values()) {
+      if (n.kind !== "project" && n.name.toLowerCase().includes(q)) {
+        out.push(n);
+        if (out.length >= 20) break;
+      }
+    }
+    return out;
+  }, [idx, query]);
+
+  if (!analysis) return null;
+  const selectedNode = selectedId ? idx?.nodeMap.get(selectedId) : null;
+
+  return (
+    <header className="topbar">
+      <span className="brand">CodeMap</span>
+      <select
+        className="project-select"
+        value={analysis.project.id ?? ""}
+        onChange={(e) => {
+          if (e.target.value) void switchProject(e.target.value);
+        }}
+        title="切换已缓存的项目"
+      >
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name} ({p.language})
+          </option>
+        ))}
+        {!projects.find((p) => p.id === analysis.project.id) && (
+          <option value={analysis.project.id ?? ""}>{analysis.project.name}</option>
+        )}
+      </select>
+      <button className="btn" onClick={startNewProject} title="分析新项目">
+        + 新项目
+      </button>
+
+      {mode === "structure" && (
+        <nav className="breadcrumb">
+          {breadcrumb.map((n, i) => (
+            <span key={n.id}>
+              {i > 0 && <span className="crumb-sep">/</span>}
+              <button
+                className={`crumb${n.id === focusId ? " current" : ""}`}
+                onClick={() => setFocusId(n.id)}
+              >
+                {n.name}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
+      {mode === "callchain" && (
+        <span className="breadcrumb callchain-label">
+          调用链 · 从 <code>{selectedId?.split("::").pop() ?? "?"}</code> 出发
+          <button className="btn" onClick={() => setMode("structure")}>
+            返回结构
+          </button>
+        </span>
+      )}
+
+      <div className="search-box">
+        <input
+          placeholder="搜索类 / 函数 / 模块…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {searchResults.length > 0 && (
+          <ul className="search-results">
+            {searchResults.map((n) => (
+              <li key={n.id} onMouseDown={() => gotoNode(n)}>
+                <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
+                <span className="sr-name">{n.name}</span>
+                <span className="sr-path">{n.id}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <button className="btn ai" onClick={() => openOverview(false)}>
+        AI 总览
+      </button>
+      {selectedNode && (
+        <>
+          <button
+            className="btn"
+            onClick={() => setMode("callchain")}
+            title="查看从该节点出发的调用链"
+          >
+            看调用链
+          </button>
+          <button
+            className="btn ai"
+            onClick={() =>
+              openExplain({ node_id: selectedNode.id }, `AI 解读:${selectedNode.name}`)
+            }
+          >
+            AI 解读节点
+          </button>
+        </>
+      )}
+      <span className="stats">
+        {analysis.project.stats.files} 文件 · {analysis.project.stats.nodes} 节点 ·{" "}
+        {analysis.project.stats.edges} 边
+      </span>
+    </header>
+  );
+}

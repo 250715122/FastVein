@@ -1,0 +1,8 @@
+analyzer/.env
+analyzer/data/
+analyzer/java-analyzer/target/
+analyzer/shot*.png
+analyzer/shot.py
+web/node_modules/
+web/dist/
+__pycache__/

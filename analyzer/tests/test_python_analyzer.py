@@ -1,0 +1,77 @@
+"""Python 分析器回归基线:节点、边(import/call/inherit/启发式)与位置索引。"""
+
+
+def _node_ids(tree: dict) -> set[str]:
+    out = {tree["id"]}
+    for c in tree.get("children", []):
+        out |= _node_ids(c)
+    return out
+
+
+def _edges(analysis: dict) -> set[tuple[str, str, str]]:
+    return {(e["source"], e["target"], e["type"]) for e in analysis["edges"]}
+
+
+def test_tree_contains_expected_nodes(sample_analysis):
+    ids = _node_ids(sample_analysis["tree"])
+    expected = {
+        "main.py",
+        "app.py",
+        "pkg/models.py",
+        "pkg/models.py::Base",
+        "pkg/models.py::User",
+        "pkg/models.py::User.greet",
+        "pkg/service.py::create_user",
+        "pkg/service.py::notify",
+        "main.py::main",
+    }
+    missing = expected - ids
+    assert not missing, f"缺少节点: {missing}"
+
+
+def test_import_edges(sample_analysis):
+    edges = _edges(sample_analysis)
+    assert ("main.py", "pkg/service.py", "import") in edges
+    assert ("pkg/service.py", "pkg/models.py", "import") in edges
+
+
+def test_inherit_edge(sample_analysis):
+    edges = _edges(sample_analysis)
+    assert ("pkg/models.py::User", "pkg/models.py::Base", "inherit") in edges
+
+
+def test_call_edges_certain(sample_analysis):
+    edges = _edges(sample_analysis)
+    assert ("main.py::main", "pkg/service.py::create_user", "call") in edges
+    assert ("main.py::main", "pkg/service.py::notify", "call") in edges
+    # self.save() -> 同类继承链上的方法
+    assert ("pkg/models.py::User.persist", "pkg/models.py::Base.save", "call") in edges
+
+
+def test_annotation_heuristic_call(sample_analysis):
+    """notify(user: User) 内 user.greet() 应通过类型注解解析为启发式调用。"""
+    hits = [
+        e
+        for e in sample_analysis["edges"]
+        if e["source"] == "pkg/service.py::notify"
+        and e["target"] == "pkg/models.py::User.greet"
+        and e["type"] == "call"
+    ]
+    assert hits, "缺少注解推断的调用边"
+    assert hits[0].get("confidence") == "heuristic"
+
+
+def test_position_index_and_hashes(sample_analysis):
+    pos = sample_analysis["position_index"]
+    assert "pkg/models.py" in pos
+    assert any(entry["node"] == "pkg/models.py::User" for entry in pos["pkg/models.py"])
+    hashes = sample_analysis["file_hashes"]
+    assert set(hashes) >= {"main.py", "app.py", "pkg/models.py", "pkg/service.py"}
+
+
+def test_stats_consistent(sample_analysis):
+    stats = sample_analysis["project"]["stats"]
+    assert stats["files"] == 5
+    # stats.nodes 不包含根节点(分析器既有惯例)
+    assert stats["nodes"] == len(_node_ids(sample_analysis["tree"])) - 1
+    assert stats["edges"] == len(sample_analysis["edges"])
