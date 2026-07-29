@@ -20,6 +20,10 @@ export default function TopBar() {
   const startNewProject = useAppStore((s) => s.startNewProject);
   const openOverview = useAppStore((s) => s.openOverview);
   const openExplain = useAppStore((s) => s.openExplain);
+  const canBack = useAppStore((s) => s.past.length > 0);
+  const canForward = useAppStore((s) => s.future.length > 0);
+  const goBack = useAppStore((s) => s.goBack);
+  const goForward = useAppStore((s) => s.goForward);
 
   const breadcrumb = useMemo(
     () => (idx && mode === "structure" ? pathFromRoot(focusId, idx) : []),
@@ -45,6 +49,14 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <span className="brand">CodeMap</span>
+      <div className="nav-history">
+        <button className="btn" disabled={!canBack} onClick={goBack} title="后退 (Alt+←)">
+          ←
+        </button>
+        <button className="btn" disabled={!canForward} onClick={goForward} title="前进 (Alt+→)">
+          →
+        </button>
+      </div>
       <select
         className="project-select"
         value={analysis.project.id ?? ""}

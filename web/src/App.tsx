@@ -36,6 +36,21 @@ export default function App() {
   }, [init]);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        useAppStore.getState().goBack();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        useAppStore.getState().goForward();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
     const move = (e: MouseEvent) => {
       if (!dragging.current) return;
       setLeftPct(Math.min(80, Math.max(25, (e.clientX / window.innerWidth) * 100)));
@@ -65,7 +80,7 @@ export default function App() {
     <div className="app">
       <TopBar />
       <StaleBanner />
-      <FilterBar />
+      <FilterBar viewNodes={view.nodes} viewEdges={view.edges} />
 
       <div className="main">
         <div className="graph-pane" style={{ width: `${leftPct}%` }}>

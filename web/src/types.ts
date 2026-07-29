@@ -87,6 +87,9 @@ export interface Staleness {
 
 export type ViewMode = "structure" | "callchain";
 
+/** 调用链方向:out=它调用谁(下游), in=谁调用它(上游), both=双向 */
+export type ChainDirection = "out" | "in" | "both";
+
 export interface GraphFilters {
   hideNoise: boolean; // 隐藏 test/docs/example
   showCall: boolean;
@@ -95,4 +98,5 @@ export interface GraphFilters {
   egoOnly: boolean; // 只显示与选中节点相关的边
   hideHeuristic: boolean; // 隐藏启发式边
   callDepth: number; // 调用链深度
+  chainDirection: ChainDirection; // 调用链方向
 }

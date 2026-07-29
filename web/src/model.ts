@@ -106,7 +106,7 @@ export function aggregateEdges(
   return [...agg.values()];
 }
 
-/** 从入口节点沿 call 边向外 BFS,得到调用链子图。 */
+/** 从入口节点沿 call 边 BFS,得到调用链子图。方向由 filters.chainDirection 决定。 */
 export function buildCallChain(
   analysis: Analysis,
   idx: TreeIndex,
@@ -121,13 +121,17 @@ export function buildCallChain(
     showInherit: false,
   }).filter((e) => e.type === "call");
 
-  // 邻接表:出边
+  // 正/反向邻接表
   const out = new Map<string, RawEdge[]>();
+  const inc = new Map<string, RawEdge[]>();
   for (const e of callEdges) {
     if (!out.has(e.source)) out.set(e.source, []);
     out.get(e.source)!.push(e);
+    if (!inc.has(e.target)) inc.set(e.target, []);
+    inc.get(e.target)!.push(e);
   }
 
+  const dir = filters.chainDirection;
   const visited = new Set<string>([entryId]);
   const queue: { id: string; d: number }[] = [{ id: entryId, d: 0 }];
   const chainEdges: RawEdge[] = [];
@@ -135,11 +139,22 @@ export function buildCallChain(
   while (queue.length) {
     const { id, d } = queue.shift()!;
     if (d >= depth) continue;
-    for (const e of out.get(id) ?? []) {
-      chainEdges.push(e);
-      if (!visited.has(e.target)) {
-        visited.add(e.target);
-        queue.push({ id: e.target, d: d + 1 });
+    if (dir === "out" || dir === "both") {
+      for (const e of out.get(id) ?? []) {
+        chainEdges.push(e);
+        if (!visited.has(e.target)) {
+          visited.add(e.target);
+          queue.push({ id: e.target, d: d + 1 });
+        }
+      }
+    }
+    if (dir === "in" || dir === "both") {
+      for (const e of inc.get(id) ?? []) {
+        chainEdges.push(e);
+        if (!visited.has(e.source)) {
+          visited.add(e.source);
+          queue.push({ id: e.source, d: d + 1 });
+        }
       }
     }
   }
@@ -229,6 +244,7 @@ export const DEFAULT_FILTERS: GraphFilters = {
   egoOnly: false,
   hideHeuristic: false,
   callDepth: 2,
+  chainDirection: "out",
 };
 
 export function computeView(

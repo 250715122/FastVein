@@ -35,19 +35,27 @@ interface CodeNodeData extends Record<string, unknown> {
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const n = data.tree;
   const drillable = n.children.length > 0;
+  const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
   return (
     <div className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}`}>
       <Handle type="target" position={Position.Top} className="port" />
       <div className="node-head">
         <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
-        <span className="node-name" title={n.id}>
-          {n.name}
-        </span>
+        <span className="node-name">{n.name}</span>
       </div>
       <div className="node-sub">
         {kindLabel(n.kind)}
         {n.start_line != null && n.end_line != null && ` · ${n.end_line - n.start_line + 1} 行`}
         {drillable && <span className="drill-badge">{n.children.length} 项 ▾</span>}
+      </div>
+      {/* 悬停 300ms 后浮出的预览(CSS transition-delay 控制) */}
+      <div className="node-tip">
+        <div className="tip-loc">
+          {n.path ?? n.id}
+          {n.start_line != null && `:${n.start_line}`}
+        </div>
+        {n.signature && <code className="tip-sig">{n.signature}</code>}
+        {docLines && <p className="tip-doc">{docLines}</p>}
       </div>
       <Handle type="source" position={Position.Bottom} className="port" />
     </div>

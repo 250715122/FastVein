@@ -339,6 +339,71 @@ body {
   opacity: 0;
 }
 
+/* ---------- 节点悬停预览 ---------- */
+.node-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  min-width: 240px;
+  max-width: 420px;
+  background: #10131c;
+  border: 1px solid #2c3242;
+  border-radius: 8px;
+  padding: 8px 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s,
+    visibility 0.12s;
+}
+.code-node:hover .node-tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0.3s; /* 悬停 300ms 后浮出 */
+}
+.tip-loc {
+  color: #6b7280;
+  font-size: 10px;
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+.tip-sig {
+  display: block;
+  color: #9ecbff;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.tip-doc {
+  color: #9aa1af;
+  font-size: 11px;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+/* ---------- 导出按钮 ---------- */
+.export-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------- 历史导航 ---------- */
+.nav-history {
+  display: flex;
+  gap: 2px;
+}
+.nav-history .btn {
+  padding: 3px 8px;
+}
+.nav-history .btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .legend {
   position: absolute;
   left: 12px;

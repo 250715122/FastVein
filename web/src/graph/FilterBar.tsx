@@ -1,14 +1,46 @@
+import { useState } from "react";
+import { buildMarkdown, buildMermaid, copyText, downloadMarkdown } from "../export";
+import type { AggEdge } from "../model";
 import { useAppStore } from "../store/appStore";
-import type { GraphFilters } from "../types";
+import type { GraphFilters, TreeNode } from "../types";
 
-export default function FilterBar() {
+interface FilterBarProps {
+  viewNodes: TreeNode[];
+  viewEdges: AggEdge[];
+}
+
+export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
   const mode = useAppStore((s) => s.mode);
   const filters = useAppStore((s) => s.filters);
   const hasSelection = useAppStore((s) => !!s.selectedId);
   const onMode = useAppStore((s) => s.setMode);
   const onChange = useAppStore((s) => s.setFilters);
+  const analysis = useAppStore((s) => s.analysis);
+  const selectedId = useAppStore((s) => s.selectedId);
+
+  const [copied, setCopied] = useState(false);
 
   const set = (patch: Partial<GraphFilters>) => onChange({ ...filters, ...patch });
+
+  const exportTitle = () => {
+    const proj = analysis?.project.name ?? "codemap";
+    return mode === "callchain"
+      ? `${proj} 调用链(${selectedId?.split("::").pop() ?? "?"})`
+      : `${proj} 结构视图`;
+  };
+
+  const onCopyMermaid = async () => {
+    const ok = await copyText(buildMermaid(viewNodes, viewEdges));
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const onDownloadMd = () => {
+    const md = buildMarkdown(exportTitle(), viewNodes, viewEdges);
+    downloadMarkdown(`${exportTitle().replace(/[\\/:*?"<>|\s]+/g, "-")}.md`, md);
+  };
 
   return (
     <div className="filter-bar">
@@ -30,18 +62,43 @@ export default function FilterBar() {
       </div>
 
       {mode === "callchain" && (
-        <label className="filter-item" title="BFS 向外跳数">
-          深度
-          <input
-            type="number"
-            min={1}
-            max={6}
-            value={filters.callDepth}
-            onChange={(e) =>
-              set({ callDepth: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })
-            }
-          />
-        </label>
+        <>
+          <div className="mode-toggle" title="调用链追踪方向">
+            <button
+              className={`btn${filters.chainDirection === "out" ? " active" : ""}`}
+              onClick={() => set({ chainDirection: "out" })}
+              title="它调用了谁(下游)"
+            >
+              下游 ↓
+            </button>
+            <button
+              className={`btn${filters.chainDirection === "in" ? " active" : ""}`}
+              onClick={() => set({ chainDirection: "in" })}
+              title="谁调用了它(上游,影响面分析)"
+            >
+              上游 ↑
+            </button>
+            <button
+              className={`btn${filters.chainDirection === "both" ? " active" : ""}`}
+              onClick={() => set({ chainDirection: "both" })}
+              title="上下游双向"
+            >
+              双向 ↕
+            </button>
+          </div>
+          <label className="filter-item" title="BFS 跳数">
+            深度
+            <input
+              type="number"
+              min={1}
+              max={6}
+              value={filters.callDepth}
+              onChange={(e) =>
+                set({ callDepth: Math.max(1, Math.min(6, Number(e.target.value) || 1)) })
+              }
+            />
+          </label>
+        </>
       )}
 
       <label className="filter-item">
@@ -95,6 +152,25 @@ export default function FilterBar() {
         />
         隐藏启发式边
       </label>
+
+      <div className="export-actions">
+        <button
+          className="btn"
+          disabled={viewNodes.length === 0}
+          onClick={onCopyMermaid}
+          title="把当前视图复制为 Mermaid flowchart 文本"
+        >
+          {copied ? "已复制 ✓" : "复制 Mermaid"}
+        </button>
+        <button
+          className="btn"
+          disabled={viewNodes.length === 0}
+          onClick={onDownloadMd}
+          title="下载当前视图为 Markdown(节点清单含 文件:行号 + Mermaid 图)"
+        >
+          导出 MD
+        </button>
+      </div>
     </div>
   );
 }
