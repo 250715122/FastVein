@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 from typing import Any
 
-_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+from .runtime import app_dir
+
+_ENV_FILE = app_dir() / ".env"
 
 
 def _load_env() -> None:

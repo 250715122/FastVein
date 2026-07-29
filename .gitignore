@@ -3,6 +3,12 @@ analyzer/data/
 analyzer/java-analyzer/target/
 analyzer/shot*.png
 analyzer/shot.py
+analyzer/ts-analyzer/node_modules/
+analyzer/ts-analyzer/*.json
+!analyzer/ts-analyzer/package.json
+!analyzer/ts-analyzer/package-lock.json
 web/node_modules/
 web/dist/
+dist/
+build-dist/
 __pycache__/

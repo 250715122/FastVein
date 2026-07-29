@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from threading import Lock
 
 from .. import store
+from ..runtime import app_dir, bundle_dir
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent  # analyzer/
-DATA_DIR = BASE_DIR / "data"
+BASE_DIR = bundle_dir()  # 只读资源(分析器)所在目录
+DATA_DIR = app_dir() / "data"
 DATA_DIR.mkdir(exist_ok=True)
 JAVA_JAR = BASE_DIR / "java-analyzer" / "target" / "java-analyzer.jar"
 

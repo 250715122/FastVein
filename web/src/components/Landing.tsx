@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { deleteProject, fetchAnalysis, requestAnalyze } from "../api";
+import { deleteProject, fetchAnalysis, requestAnalyzeAsync } from "../api";
 import { useAppStore } from "../store/appStore";
 
 export default function Landing() {
@@ -12,14 +12,19 @@ export default function Landing() {
   const [path, setPath] = useState("");
   const [gitUrl, setGitUrl] = useState("");
   const [classpath, setClasspath] = useState("");
+  const [deep, setDeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [progress, setProgress] = useState<{ msg: string; pct: number | null } | null>(null);
 
   const run = async () => {
     setBusy(true);
     setErr(null);
+    setProgress({ msg: "提交任务…", pct: null });
     try {
-      await requestAnalyze({ path, git_url: gitUrl, classpath, force: true });
+      await requestAnalyzeAsync({ path, git_url: gitUrl, classpath, deep, force: true }, (t) =>
+        setProgress({ msg: t.progress, pct: t.percent }),
+      );
       const a = await fetchAnalysis();
       if (a) {
         setAnalysis(a);
@@ -30,6 +35,7 @@ export default function Landing() {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   };
 
@@ -90,9 +96,29 @@ export default function Landing() {
           placeholder="C:\libs\foo.jar;C:\libs\bar.jar"
           disabled={busy}
         />
+        <label className="deep-toggle">
+          <input
+            type="checkbox"
+            checked={deep}
+            onChange={(e) => setDeep(e.target.checked)}
+            disabled={busy}
+          />
+          Python 深度解析(jedi 类型推断,调用边更全但明显更慢)
+        </label>
         <button className="btn primary" onClick={run} disabled={busy || (!path && !gitUrl)}>
-          {busy ? "分析中…(视项目大小需数秒到数分钟)" : "开始分析"}
+          {busy ? "分析中…" : "开始分析"}
         </button>
+        {busy && progress && (
+          <div className="progress-box">
+            <div className="progress-bar">
+              <div
+                className={`progress-fill${progress.pct == null ? " indeterminate" : ""}`}
+                style={progress.pct != null ? { width: `${progress.pct}%` } : undefined}
+              />
+            </div>
+            <p className="progress-msg">{progress.msg}</p>
+          </div>
+        )}
         {err && <p className="error">{err}</p>}
       </div>
     </div>

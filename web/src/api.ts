@@ -7,29 +7,100 @@ export async function fetchAnalysis(): Promise<Analysis | null> {
   return res.json();
 }
 
-export async function requestAnalyze(input: {
+export interface AnalyzeInput {
   path?: string;
   git_url?: string;
   incremental?: boolean;
   force?: boolean;
   classpath?: string;
-}) {
+  deep?: boolean;
+}
+
+function analyzeBody(input: AnalyzeInput): string {
+  return JSON.stringify({
+    path: input.path ?? "",
+    git_url: input.git_url ?? "",
+    incremental: input.incremental ?? true,
+    force: input.force ?? false,
+    classpath: input.classpath ?? "",
+    deep: input.deep ?? false,
+  });
+}
+
+export async function requestAnalyze(input: AnalyzeInput) {
   const res = await fetch("/api/analyze", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      path: input.path ?? "",
-      git_url: input.git_url ?? "",
-      incremental: input.incremental ?? true,
-      force: input.force ?? false,
-      classpath: input.classpath ?? "",
-    }),
+    body: analyzeBody(input),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new Error(body?.detail ?? `分析失败: ${res.status}`);
   }
   return res.json();
+}
+
+export interface AnalyzeTaskState {
+  id: string;
+  status: "pending" | "running" | "done" | "error";
+  progress: string;
+  percent: number | null;
+  result: Record<string, unknown> | null;
+  error: string | null;
+}
+
+/** 提交异步分析任务并经 SSE 订阅进度;完成时 resolve,失败时 reject。 */
+export async function requestAnalyzeAsync(
+  input: AnalyzeInput,
+  onProgress: (t: AnalyzeTaskState) => void,
+): Promise<AnalyzeTaskState> {
+  const res = await fetch("/api/analyze-async", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: analyzeBody(input),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail ?? `提交分析任务失败: ${res.status}`);
+  }
+  const { task_id } = (await res.json()) as { task_id: string };
+
+  return new Promise((resolve, reject) => {
+    const es = new EventSource(`/api/analyze-events/${task_id}`);
+    es.onmessage = (ev) => {
+      const t = JSON.parse(ev.data) as AnalyzeTaskState;
+      onProgress(t);
+      if (t.status === "done") {
+        es.close();
+        resolve(t);
+      } else if (t.status === "error") {
+        es.close();
+        reject(new Error(t.error ?? "分析失败"));
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      // SSE 断开时降级为轮询状态接口收尾
+      const poll = setInterval(async () => {
+        try {
+          const r = await fetch(`/api/analyze-status/${task_id}`);
+          if (!r.ok) throw new Error(`任务状态获取失败: ${r.status}`);
+          const t = (await r.json()) as AnalyzeTaskState;
+          onProgress(t);
+          if (t.status === "done") {
+            clearInterval(poll);
+            resolve(t);
+          } else if (t.status === "error") {
+            clearInterval(poll);
+            reject(new Error(t.error ?? "分析失败"));
+          }
+        } catch (e) {
+          clearInterval(poll);
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
+      }, 800);
+    };
+  });
 }
 
 export async function fetchProjects(): Promise<{

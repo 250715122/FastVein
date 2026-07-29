@@ -1,4 +1,4 @@
-"""FastAPI 应用装配:路由注册、CORS、启动入口。
+"""FastAPI 应用装配:路由注册、CORS、静态前端托管、启动入口。
 
 启动:uvicorn codemap.server:app --host 127.0.0.1 --port 8765
 """
@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from . import store
 from .routers import ai, analyze, files, health, projects
+from .runtime import FROZEN, bundle_dir
 
 app = FastAPI(title="codemap")
 app.add_middleware(
@@ -26,6 +28,11 @@ app.include_router(projects.router)
 app.include_router(files.router)
 app.include_router(ai.router)
 app.include_router(health.router)
+
+# 前端构建产物托管(打包模式必有;开发模式下若 web/dist 存在也可直接用后端访问)
+_web_dist = bundle_dir() / "web-dist" if FROZEN else bundle_dir().parent / "web" / "dist"
+if _web_dist.is_dir():
+    app.mount("/", StaticFiles(directory=str(_web_dist), html=True), name="web")
 
 
 if __name__ == "__main__":

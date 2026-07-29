@@ -152,7 +152,12 @@ public class Main {
                 .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE)
                 .setCharacterEncoding(StandardCharsets.UTF_8));
         Set<Path> sourceRoots = new LinkedHashSet<>();
+        int parsed = 0;
         for (Path f : javaFiles) {
+            if (parsed++ % 50 == 0) {
+                System.out.println("PROGRESS " + (int) (40.0 * parsed / Math.max(javaFiles.size(), 1))
+                        + " 解析文件 " + parsed + "/" + javaFiles.size());
+            }
             plain.parse(f).getResult().ifPresent(cu -> {
                 units.put(rel(f), cu);
                 String pkg = cu.getPackageDeclaration()
@@ -173,6 +178,7 @@ public class Main {
         }
 
         // 符号解析器:JDK 反射 + 源码根 + 可选 jar classpath
+        System.out.println("PROGRESS 42 构建符号解析器…");
         CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver(false));
         for (Path sr : sourceRoots) solver.add(new JavaParserTypeSolver(sr));
         int jarCount = 0;
@@ -497,9 +503,14 @@ public class Main {
     }
 
     void resolveInheritsAndCalls() {
+        int done = 0;
         for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
             String relPath = e.getKey();
             CompilationUnit cu = e.getValue();
+            if (done++ % 25 == 0) {
+                System.out.println("PROGRESS " + (50 + (int) (40.0 * done / Math.max(units.size(), 1)))
+                        + " 解析调用关系 " + done + "/" + units.size());
+            }
             // 增量模式:未变文件的 call/inherit 边由旧结果合并,跳过昂贵解析
             if (dirtyFiles != null && !dirtyFiles.contains(relPath)) continue;
 

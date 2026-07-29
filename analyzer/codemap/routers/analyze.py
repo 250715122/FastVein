@@ -1,14 +1,17 @@
-"""分析触发、结果获取与过期检测。"""
+"""分析触发(同步/异步)、进度推送、结果获取与过期检测。"""
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from .. import store
-from ..services import analysis_service
+from ..services import analysis_service, tasks
 from ..services.analysis_service import AnalysisError
 from ..services.state import load_current, lock
 
@@ -21,6 +24,7 @@ class AnalyzeRequest(BaseModel):
     incremental: bool = True  # 指纹未变则跳过;变了则重算并保留 AI 缓存
     force: bool = False  # 强制全量重算
     classpath: str = ""  # Java 额外 jar 路径(分号/冒号分隔)
+    deep: bool = False  # Python 深度解析(jedi 类型推断,慢但调用边更全)
 
 
 @router.post("/analyze")
@@ -38,9 +42,61 @@ def analyze(req: AnalyzeRequest):
                 incremental=req.incremental,
                 force=req.force,
                 classpath=req.classpath,
+                deep=req.deep,
             )
         except AnalysisError as e:
             raise HTTPException(e.status, str(e)) from e
+
+
+@router.post("/analyze-async")
+def analyze_async(req: AnalyzeRequest):
+    """提交后台分析任务,立即返回 task_id;进度经 /analyze-events/{id} 推送。"""
+    if not req.git_url and not Path(req.path).is_dir():
+        raise HTTPException(400, f"目录不存在: {req.path}")
+    task = tasks.start_analysis_task(
+        path=req.path,
+        git_url=req.git_url,
+        incremental=req.incremental,
+        force=req.force,
+        classpath=req.classpath,
+        deep=req.deep,
+    )
+    return {"task_id": task.id}
+
+
+@router.get("/analyze-status/{task_id}")
+def analyze_status(task_id: str):
+    task = tasks.get_task(task_id)
+    if task is None:
+        raise HTTPException(404, "任务不存在(服务可能已重启)")
+    return task.to_dict()
+
+
+@router.get("/analyze-events/{task_id}")
+async def analyze_events(task_id: str):
+    """SSE 进度流:每次进度变化推一条,任务结束后关闭。"""
+    task = tasks.get_task(task_id)
+    if task is None:
+        raise HTTPException(404, "任务不存在(服务可能已重启)")
+
+    async def stream():
+        last_version = -1
+        while True:
+            t = tasks.get_task(task_id)
+            if t is None:
+                break
+            if t.version != last_version:
+                last_version = t.version
+                yield f"data: {json.dumps(t.to_dict(), ensure_ascii=False)}\n\n"
+                if t.status in ("done", "error"):
+                    break
+            await asyncio.sleep(0.3)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/analysis")

@@ -7,11 +7,15 @@ import json
 import os
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import store
 from ..python_analyzer import analyze_python_project
-from .state import DATA_DIR, JAVA_JAR, save_current
+from .state import BASE_DIR, DATA_DIR, JAVA_JAR, save_current
+
+# 进度回调:(消息, 百分比或 None)
+ProgressFn = Callable[[str, float | None], None]
 
 
 class AnalysisError(Exception):
@@ -54,8 +58,11 @@ def find_java() -> str:
     return "java"
 
 
+_TS_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+
+
 def detect_language(root: Path) -> str:
-    py = java = 0
+    py = java = ts = 0
     skip = {".git", "venv", ".venv", "node_modules", "__pycache__", "target", "build", "dist"}
     for p in root.rglob("*"):
         if any(part in skip for part in p.parts):
@@ -64,7 +71,12 @@ def detect_language(root: Path) -> str:
             py += 1
         elif p.suffix == ".java":
             java += 1
-    return "java" if java > py else "python"
+        elif p.suffix in _TS_EXTS and not p.name.endswith((".d.ts", ".min.js")):
+            ts += 1
+    best = max(py, java, ts)
+    if best == 0 or best == py:
+        return "python"
+    return "java" if best == java else "typescript"
 
 
 def build_java_classpath(root: Path, extra: str = "") -> str:
@@ -112,20 +124,80 @@ def build_java_classpath(root: Path, extra: str = "") -> str:
     return os.pathsep.join(uniq)
 
 
-def run_java_analyzer(root: Path, classpath: str = "", old_json: Path | None = None) -> dict:
+TS_ANALYZER = BASE_DIR / "ts-analyzer"
+
+
+def _run_streaming(cmd: list[str], label: str, on_progress: ProgressFn | None) -> None:
+    """执行外部分析器并转发其 `PROGRESS <pct|-> <消息>` 行到进度回调。"""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    tail: list[str] = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        line = line.rstrip()
+        if not line:
+            continue
+        tail.append(line)
+        if len(tail) > 30:
+            tail.pop(0)
+        if on_progress and line.startswith("PROGRESS "):
+            parts = line.split(" ", 2)
+            pct = None
+            if len(parts) >= 2 and parts[1] != "-":
+                try:
+                    pct = float(parts[1])
+                except ValueError:
+                    pct = None
+            on_progress(parts[2] if len(parts) >= 3 else line, pct)
+    proc.wait(timeout=1800)
+    if proc.returncode != 0:
+        raise AnalysisError(f"{label} 分析失败: {' | '.join(tail[-8:])[-800:]}", 500)
+
+
+def run_ts_analyzer(root: Path, on_progress: ProgressFn | None = None) -> dict:
+    """调用 Node 版 TS/JS 分析器(需要 Node.js 18+,依赖已随仓库 npm install)。"""
+    entry = TS_ANALYZER / "index.mjs"
+    if not (TS_ANALYZER / "node_modules" / "typescript").exists():
+        raise AnalysisError(
+            "ts-analyzer 依赖未安装,请先在 analyzer/ts-analyzer 执行 npm install", 500
+        )
+    out = DATA_DIR / "analysis-tmp.json"
+    _run_streaming(["node", str(entry), str(root), str(out)], "TS", on_progress)
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def run_java_analyzer(
+    root: Path,
+    classpath: str = "",
+    old_json: Path | None = None,
+    on_progress: ProgressFn | None = None,
+) -> dict:
     if not JAVA_JAR.exists():
         raise AnalysisError(
             "java-analyzer.jar 未构建,请先在 analyzer/java-analyzer 执行 mvn package", 500
         )
     out = DATA_DIR / "analysis-tmp.json"
-    cmd = [find_java(), "-jar", str(JAVA_JAR), str(root), str(out)]
+    cmd = [
+        find_java(),
+        "-Dfile.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+        "-jar",
+        str(JAVA_JAR),
+        str(root),
+        str(out),
+    ]
     if classpath:
         cmd.append(classpath)
     if old_json is not None and old_json.exists():
         cmd += ["--incremental", str(old_json)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-    if r.returncode != 0:
-        raise AnalysisError(f"Java 分析失败: {(r.stderr or r.stdout)[-800:]}", 500)
+    _run_streaming(cmd, "Java", on_progress)
     return json.loads(out.read_text(encoding="utf-8"))
 
 
@@ -134,6 +206,8 @@ def run_analysis(
     incremental: bool = True,
     force: bool = False,
     classpath: str = "",
+    deep: bool = False,
+    on_progress: ProgressFn | None = None,
 ) -> dict:
     """完整编排:指纹 diff -> 跳过 / 增量 / 全量 -> 合并 AI 缓存 -> 落盘。
 
@@ -143,6 +217,8 @@ def run_analysis(
     - 任一路径都会保留仍有效的 AI 缓存。
     """
     root = root.resolve()
+    if on_progress:
+        on_progress("检测项目语言…", None)
     lang = detect_language(root)
     pid = store.slugify(root.name, str(root))
     old = store.load_project(pid)
@@ -163,16 +239,23 @@ def run_analysis(
 
     incremental_used = False
     if lang == "java":
+        if on_progress:
+            on_progress("收集 Java classpath…", None)
         cp = build_java_classpath(root, classpath)
         old_json = store.project_path(pid) if (old and incremental and not force) else None
-        data = run_java_analyzer(root, cp, old_json=old_json)
+        data = run_java_analyzer(root, cp, old_json=old_json, on_progress=on_progress)
         incremental_used = old_json is not None
         data["file_hashes"] = store.compute_file_hashes(root, "java")
         if cp:
             data["project"]["classpath_jars"] = len(cp.split(os.pathsep))
+    elif lang == "typescript":
+        data = run_ts_analyzer(root, on_progress=on_progress)
+        data["file_hashes"] = store.compute_file_hashes(root, "typescript")
     else:
-        data = analyze_python_project(root).to_dict()
+        data = analyze_python_project(root, deep=deep, on_progress=on_progress).to_dict()
 
+    if on_progress:
+        on_progress("合并 AI 缓存并落盘…", 95.0)
     data = store.merge_ai_cache(old, data)
     pid = save_current(data, pid)
     return {
