@@ -1,4 +1,4 @@
-import type { Analysis, FileContent, ProjectMeta, Staleness } from "./types";
+import type { Analysis, FileContent, HealthReport, ProjectMeta, Staleness } from "./types";
 
 export async function fetchAnalysis(): Promise<Analysis | null> {
   const res = await fetch("/api/analysis");
@@ -56,6 +56,12 @@ export async function deleteProject(id: string) {
 export async function fetchStaleness(): Promise<Staleness> {
   const res = await fetch("/api/staleness");
   if (!res.ok) throw new Error("检查过期状态失败");
+  return res.json();
+}
+
+export async function fetchHealthReport(): Promise<HealthReport> {
+  const res = await fetch("/api/health-report");
+  if (!res.ok) throw new Error("获取体检报告失败");
   return res.json();
 }
 

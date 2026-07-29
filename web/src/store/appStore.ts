@@ -5,6 +5,7 @@ import {
   aiOverview,
   fetchAnalysis,
   fetchFile,
+  fetchHealthReport,
   fetchProjects,
   fetchStaleness,
   requestAnalyze,
@@ -14,6 +15,7 @@ import type {
   Analysis,
   FileContent,
   GraphFilters,
+  HealthReport,
   ProjectMeta,
   Staleness,
   TreeNode,
@@ -70,6 +72,12 @@ interface AppState {
 
   aiDrawer: AiDrawerState;
 
+  entryOpen: boolean;
+  healthOpen: boolean;
+  healthReport: HealthReport | null;
+  healthLoading: boolean;
+  healthError: string | null;
+
   // --- actions ---
   init: () => Promise<void>;
   setAnalysis: (a: Analysis | null) => void;
@@ -92,6 +100,11 @@ interface AppState {
 
   goBack: () => void;
   goForward: () => void;
+
+  toggleEntryPanel: () => void;
+  toggleHealthPanel: () => void;
+  gotoNodeId: (id: string) => void;
+  chainFromNodeId: (id: string) => void;
 
   openOverview: (force: boolean) => void;
   openExplain: (
@@ -142,6 +155,12 @@ export const useAppStore = create<AppState>((set, get) => {
     refreshing: false,
 
     aiDrawer: CLOSED_DRAWER,
+
+    entryOpen: false,
+    healthOpen: false,
+    healthReport: null,
+    healthLoading: false,
+    healthError: null,
 
     init: async () => {
       try {
@@ -287,6 +306,9 @@ export const useAppStore = create<AppState>((set, get) => {
         mode: "structure",
         past: [],
         future: [],
+        healthReport: null,
+        healthOpen: false,
+        entryOpen: false,
       });
       get().setAnalysis(a);
       await get().reloadProjects();
@@ -301,6 +323,9 @@ export const useAppStore = create<AppState>((set, get) => {
         highlight: null,
         past: [],
         future: [],
+        healthReport: null,
+        healthOpen: false,
+        entryOpen: false,
       });
     },
 
@@ -324,6 +349,39 @@ export const useAppStore = create<AppState>((set, get) => {
         past: [...s.past, { mode: s.mode, focusId: s.focusId, selectedId: s.selectedId }],
       });
       restore(snap);
+    },
+
+    toggleEntryPanel: () => set((s) => ({ entryOpen: !s.entryOpen, healthOpen: false })),
+
+    toggleHealthPanel: () => {
+      const s = get();
+      if (s.healthOpen) {
+        set({ healthOpen: false });
+        return;
+      }
+      set({ healthOpen: true, entryOpen: false, healthLoading: true, healthError: null });
+      fetchHealthReport()
+        .then((r) => set({ healthReport: r, healthLoading: false }))
+        .catch((e) =>
+          set({
+            healthLoading: false,
+            healthError: e instanceof Error ? e.message : String(e),
+          }),
+        );
+    },
+
+    gotoNodeId: (id) => {
+      const n = get().idx?.nodeMap.get(id);
+      if (n) get().gotoNode(n);
+    },
+
+    chainFromNodeId: (id) => {
+      const { idx, openNodeCode } = get();
+      const n = idx?.nodeMap.get(id);
+      if (!n) return;
+      pushHistory();
+      set({ selectedId: id, mode: "callchain" });
+      void openNodeCode(n);
     },
 
     openOverview: (force) => {

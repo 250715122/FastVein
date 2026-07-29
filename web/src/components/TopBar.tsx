@@ -20,6 +20,8 @@ export default function TopBar() {
   const startNewProject = useAppStore((s) => s.startNewProject);
   const openOverview = useAppStore((s) => s.openOverview);
   const openExplain = useAppStore((s) => s.openExplain);
+  const toggleEntryPanel = useAppStore((s) => s.toggleEntryPanel);
+  const toggleHealthPanel = useAppStore((s) => s.toggleHealthPanel);
   const canBack = useAppStore((s) => s.past.length > 0);
   const canForward = useAppStore((s) => s.future.length > 0);
   const goBack = useAppStore((s) => s.goBack);
@@ -120,6 +122,12 @@ export default function TopBar() {
           </ul>
         )}
       </div>
+      <button className="btn" onClick={toggleEntryPanel} title="静态识别的框架入口与 AI 推断入口">
+        入口清单
+      </button>
+      <button className="btn" onClick={toggleHealthPanel} title="死代码 / 循环依赖 / 超大节点">
+        代码体检
+      </button>
       <button className="btn ai" onClick={() => openOverview(false)}>
         AI 总览
       </button>

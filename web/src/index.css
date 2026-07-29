@@ -384,6 +384,98 @@ body {
   white-space: pre-wrap;
 }
 
+/* ---------- 入口清单 / 体检面板 ---------- */
+.entry-list {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+}
+.entry-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+.entry-list li:hover {
+  background: #1c2130;
+}
+.entry-tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 1px 8px;
+  background: #232d48;
+  color: #7ba4f4;
+}
+.entry-tag.kind-main {
+  background: #2c3a2c;
+  color: #9ccc65;
+}
+.entry-tag.kind-ai {
+  background: #3a2c48;
+  color: #c792ea;
+}
+.entry-tag.kind-dead {
+  background: #48342c;
+  color: #e5a37b;
+}
+.entry-tag.kind-cycle {
+  background: #482c2c;
+  color: #ef8f8f;
+}
+.entry-tag.kind-size {
+  background: #2c3848;
+  color: #7bc4e5;
+}
+.entry-path {
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.entry-list .entry-node {
+  color: #6b7280;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.btn.mini {
+  padding: 1px 7px;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.drawer-empty {
+  color: #6b7280;
+  font-size: 12px;
+  margin: 4px 0 14px;
+}
+.drawer-hint {
+  color: #6b7280;
+  font-size: 11px;
+  margin: 2px 0 8px;
+}
+.cycle-item {
+  cursor: default;
+}
+.cycle-modules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ai-body h3 {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: #9aa1af;
+}
+
 /* ---------- 导出按钮 ---------- */
 .export-actions {
   margin-left: auto;

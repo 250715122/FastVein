@@ -11,7 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-SCHEMA_VERSION = 1
+# v2: 新增顶层 entrypoints(静态识别的框架入口)与 Java 侧 method_sig_map(增量解析用)
+SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -77,6 +78,8 @@ class Analysis:
     position_index: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     stats: dict[str, int] = field(default_factory=dict)
     file_hashes: dict[str, str] = field(default_factory=dict)
+    # 静态识别的框架入口:[{kind: http|main, method, path, node}]
+    entrypoints: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,5 +95,6 @@ class Analysis:
             "edges": [e.to_dict() for e in self.edges],
             "position_index": self.position_index,
             "file_hashes": self.file_hashes,
+            "entrypoints": self.entrypoints,
             "ai": {"overview_md": None, "entries": [], "annotations": {}},
         }

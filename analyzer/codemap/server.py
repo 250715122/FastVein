@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import store
-from .routers import ai, analyze, files, projects
+from .routers import ai, analyze, files, health, projects
 
 app = FastAPI(title="codemap")
 app.add_middleware(
@@ -25,6 +25,7 @@ app.include_router(analyze.router)
 app.include_router(projects.router)
 app.include_router(files.router)
 app.include_router(ai.router)
+app.include_router(health.router)
 
 
 if __name__ == "__main__":

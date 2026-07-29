@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AiDrawer from "./ai/AiDrawer";
 import CodePanel from "./code/CodePanel";
+import EntryDrawer from "./components/EntryDrawer";
+import HealthDrawer from "./components/HealthDrawer";
 import Landing from "./components/Landing";
 import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
@@ -141,6 +143,8 @@ export default function App() {
         </div>
       </div>
       <AiDrawer />
+      <EntryDrawer />
+      <HealthDrawer />
     </div>
   );
 }

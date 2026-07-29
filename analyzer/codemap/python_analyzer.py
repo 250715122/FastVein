@@ -43,6 +43,71 @@ def _rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
+_HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
+
+
+def _route_decorator(dec: ast.expr) -> tuple[str, str] | None:
+    """识别 Flask/FastAPI 风格的路由装饰器,返回 (HTTP方法, 路径) 或 None。
+
+    支持 @app.get("/x")、@router.post("/x")、@bp.route("/x", methods=[...]) 等;
+    纯语法匹配,要求首个位置参数是以 / 开头的字符串字面量,宁缺毋滥。
+    """
+    if not isinstance(dec, ast.Call):
+        return None
+    func = dec.func
+    if isinstance(func, ast.Attribute):
+        attr = func.attr
+    elif isinstance(func, ast.Name):
+        attr = func.id
+    else:
+        return None
+
+    if attr in _HTTP_METHODS:
+        method = attr.upper()
+    elif attr in ("route", "api_route", "websocket"):
+        method = "ANY" if attr != "websocket" else "WS"
+    else:
+        return None
+
+    if not (
+        dec.args
+        and isinstance(dec.args[0], ast.Constant)
+        and isinstance(dec.args[0].value, str)
+        and dec.args[0].value.startswith("/")
+    ):
+        return None
+    path = dec.args[0].value
+
+    for kw in dec.keywords or []:
+        if kw.arg == "methods" and isinstance(kw.value, (ast.List, ast.Tuple)):
+            ms = [
+                e.value
+                for e in kw.value.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            ]
+            if ms:
+                method = "/".join(m.upper() for m in ms)
+    return method, path
+
+
+def _has_main_guard(tree: ast.Module) -> bool:
+    """模块顶层是否存在 if __name__ == "__main__" 守卫。"""
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.If):
+            continue
+        t = stmt.test
+        if (
+            isinstance(t, ast.Compare)
+            and isinstance(t.left, ast.Name)
+            and t.left.id == "__name__"
+            and len(t.comparators) == 1
+            and isinstance(t.comparators[0], ast.Constant)
+            and t.comparators[0].value == "__main__"
+        ):
+            return True
+    return False
+
+
 def _discover_py_files(root: Path) -> list[Path]:
     result: list[Path] = []
 
@@ -105,6 +170,7 @@ class PythonAnalyzer:
         self.edges: dict[tuple[str, str, str], Edge] = {}
         self.position_index: dict[str, list[dict]] = {}
         self.node_count = 0
+        self.entrypoints: list[dict] = []
 
     # ---------- 入口 ----------
 
@@ -130,6 +196,9 @@ class PythonAnalyzer:
         for info in self.modules.values():  # 第二遍 b:call 边(需要完整继承信息)
             if info.tree is not None:
                 self._resolve_calls(info)
+        for info in self.modules.values():  # 第三遍:Django urls.py 入口(需要 import 绑定)
+            if info.tree is not None and info.rel.endswith("urls.py"):
+                self._collect_django_urls(info)
 
         edges = sorted(self.edges.values(), key=lambda e: (e.source, e.target, e.type))
         return Analysis(
@@ -146,6 +215,7 @@ class PythonAnalyzer:
                 "edges": len(edges),
             },
             file_hashes=compute_file_hashes(self.root, "python"),
+            entrypoints=sorted(self.entrypoints, key=lambda e: (e["kind"], e["path"], e["node"])),
         )
 
     # ---------- 第一遍:结构树 ----------
@@ -184,6 +254,10 @@ class PythonAnalyzer:
             parent.children.append(mod_node)
             info.node = mod_node
             self.node_count += 1
+            if info.tree is not None and _has_main_guard(info.tree):
+                self.entrypoints.append(
+                    {"kind": "main", "method": "", "path": "python " + rel, "node": rel}
+                )
 
             index: list[dict] = []
             if info.tree is not None:
@@ -254,6 +328,12 @@ class PythonAnalyzer:
                     info.symbols[stmt.name] = node_id
                 if class_id is not None:
                     self.class_methods[class_id][stmt.name] = node_id
+                for dec in stmt.decorator_list:
+                    ep = _route_decorator(dec)
+                    if ep:
+                        self.entrypoints.append(
+                            {"kind": "http", "method": ep[0], "path": ep[1], "node": node_id}
+                        )
                 # 嵌套定义:qual 延续,但不再属于外层类的方法表
                 self._collect_defs(info, stmt.body, node, q, None, index)
 
@@ -349,6 +429,38 @@ class PythonAnalyzer:
                 if entry:
                     return cid
         return None
+
+    # ---------- 第三遍:Django urls.py ----------
+
+    def _collect_django_urls(self, info: _ModuleInfo) -> None:
+        """从 urls.py 的 path()/re_path() 调用中提取 HTTP 入口(尽力解析视图引用)。"""
+        for stmt in ast.walk(info.tree):
+            if not (
+                isinstance(stmt, ast.Call)
+                and isinstance(stmt.func, ast.Name)
+                and stmt.func.id in ("path", "re_path", "url")
+                and len(stmt.args) >= 2
+                and isinstance(stmt.args[0], ast.Constant)
+                and isinstance(stmt.args[0].value, str)
+            ):
+                continue
+            route = stmt.args[0].value
+            view = stmt.args[1]
+            node_id: str | None = None
+            if isinstance(view, ast.Name):
+                b = info.bindings.get(view.id)
+                if b and b[0] == "symbol":
+                    node_id = b[1]
+            elif isinstance(view, ast.Attribute) and isinstance(view.value, ast.Name):
+                b = info.bindings.get(view.value.id)
+                if b and b[0] == "module":
+                    mod = self.by_dotted.get(b[1])
+                    if mod:
+                        node_id = mod.symbols.get(view.attr)
+            if node_id:
+                self.entrypoints.append(
+                    {"kind": "http", "method": "ANY", "path": "/" + route, "node": node_id}
+                )
 
     # ---------- 第二遍 b:call ----------
 

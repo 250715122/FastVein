@@ -41,6 +41,39 @@ export interface AiState {
   annotations: Record<string, string>;
 }
 
+/** 静态识别的框架入口 */
+export interface Entrypoint {
+  kind: "http" | "main";
+  method: string;
+  path: string;
+  node: string;
+}
+
+export interface HealthDeadFn {
+  node: string;
+  name: string;
+  path: string;
+  start_line?: number;
+  lines: number;
+}
+
+export interface HealthOversized {
+  node: string;
+  name: string;
+  kind: string;
+  path: string;
+  start_line?: number;
+  lines: number;
+}
+
+export interface HealthReport {
+  dead_functions: HealthDeadFn[];
+  dead_count: number;
+  cycles: { modules: string[]; size: number }[];
+  cycle_count: number;
+  oversized: HealthOversized[];
+}
+
 export interface Analysis {
   schema_version: number;
   project: {
@@ -56,6 +89,7 @@ export interface Analysis {
   edges: RawEdge[];
   position_index: Record<string, PositionEntry[]>;
   file_hashes?: Record<string, string>;
+  entrypoints?: Entrypoint[];
   ai?: AiState;
 }
 

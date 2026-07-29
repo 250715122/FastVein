@@ -112,7 +112,7 @@ def build_java_classpath(root: Path, extra: str = "") -> str:
     return os.pathsep.join(uniq)
 
 
-def run_java_analyzer(root: Path, classpath: str = "") -> dict:
+def run_java_analyzer(root: Path, classpath: str = "", old_json: Path | None = None) -> dict:
     if not JAVA_JAR.exists():
         raise AnalysisError(
             "java-analyzer.jar 未构建,请先在 analyzer/java-analyzer 执行 mvn package", 500
@@ -121,6 +121,8 @@ def run_java_analyzer(root: Path, classpath: str = "") -> dict:
     cmd = [find_java(), "-jar", str(JAVA_JAR), str(root), str(out)]
     if classpath:
         cmd.append(classpath)
+    if old_json is not None and old_json.exists():
+        cmd += ["--incremental", str(old_json)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
         raise AnalysisError(f"Java 分析失败: {(r.stderr or r.stdout)[-800:]}", 500)
@@ -133,7 +135,13 @@ def run_analysis(
     force: bool = False,
     classpath: str = "",
 ) -> dict:
-    """完整编排:指纹 diff -> 跳过 / 全量 -> 合并 AI 缓存 -> 落盘。"""
+    """完整编排:指纹 diff -> 跳过 / 增量 / 全量 -> 合并 AI 缓存 -> 落盘。
+
+    - 指纹未变:直接复用缓存;
+    - Java 且有旧结果:把旧 analysis.json 传给分析器做真增量(只重解析变更文件及其依赖方);
+    - Python:全量本身是秒级,增量参数对前端透明,始终全量重算;
+    - 任一路径都会保留仍有效的 AI 缓存。
+    """
     root = root.resolve()
     lang = detect_language(root)
     pid = store.slugify(root.name, str(root))
@@ -153,9 +161,12 @@ def run_analysis(
                 "reason": "文件未变更,复用缓存",
             }
 
+    incremental_used = False
     if lang == "java":
         cp = build_java_classpath(root, classpath)
-        data = run_java_analyzer(root, cp)
+        old_json = store.project_path(pid) if (old and incremental and not force) else None
+        data = run_java_analyzer(root, cp, old_json=old_json)
+        incremental_used = old_json is not None
         data["file_hashes"] = store.compute_file_hashes(root, "java")
         if cp:
             data["project"]["classpath_jars"] = len(cp.split(os.pathsep))
@@ -170,4 +181,5 @@ def run_analysis(
         "stats": data["project"]["stats"],
         "project_id": pid,
         "skipped": False,
+        "incremental": incremental_used,
     }

@@ -12,3 +12,8 @@ def create_user(name):
 def notify(user: User):
     # 通过类型注解推断的启发式调用
     return user.greet()
+
+
+def unused_helper(x):
+    # 故意无人调用:体检面板的"疑似死代码"样例
+    return x * 2

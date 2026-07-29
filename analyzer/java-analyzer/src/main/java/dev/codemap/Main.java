@@ -6,8 +6,17 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
+import com.github.javaparser.ast.expr.AnnotationExpr;
+import com.github.javaparser.ast.expr.ArrayInitializerExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.NormalAnnotationExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.expr.SingleMemberAnnotationExpr;
+import com.github.javaparser.ast.expr.StringLiteralExpr;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver;
@@ -59,6 +68,11 @@ public class Main {
         PosEntry(int s, int e, String n) { start = s; end = e; node = n; }
     }
 
+    static class EntryDto {
+        String kind, method, path, node;
+        EntryDto(String k, String m, String p, String n) { kind = k; method = m; path = p; node = n; }
+    }
+
     // ---------- 全局状态 ----------
 
     Path root;
@@ -68,23 +82,70 @@ public class Main {
     final Map<String, String> methodSigToId = new HashMap<>();            // 全限定方法签名 -> 函数节点 id
     final Map<String, EdgeDto> edges = new LinkedHashMap<>();
     final Map<String, List<PosEntry>> positionIndex = new LinkedHashMap<>();
+    final List<EntryDto> entrypoints = new ArrayList<>();
+    final Set<String> allNodeIds = new HashSet<>();
+    /** 增量模式下需要重新符号解析的文件;null 表示全量 */
+    Set<String> dirtyFiles = null;
     int nodeCount = 0;
 
     public static void main(String[] args) throws IOException {
-        if (args.length < 2) {
-            System.err.println("用法: java -jar java-analyzer.jar <项目根目录> <输出json> [classpath]");
+        List<String> positional = new ArrayList<>();
+        String oldJson = null;
+        for (int i = 0; i < args.length; i++) {
+            if ("--incremental".equals(args[i]) && i + 1 < args.length) {
+                oldJson = args[++i];
+            } else {
+                positional.add(args[i]);
+            }
+        }
+        if (positional.size() < 2) {
+            System.err.println("用法: java -jar java-analyzer.jar <项目根目录> <输出json> [classpath] [--incremental <旧analysis.json>]");
             System.err.println("  classpath: 可选,用系统路径分隔符分隔的 jar 列表");
             System.exit(1);
         }
-        String classpath = args.length >= 3 ? args[2] : "";
-        new Main().run(Paths.get(args[0]).toAbsolutePath().normalize(), Paths.get(args[1]), classpath);
+        String classpath = positional.size() >= 3 ? positional.get(2) : "";
+        new Main().run(Paths.get(positional.get(0)).toAbsolutePath().normalize(),
+                Paths.get(positional.get(1)), classpath, oldJson);
     }
 
-    void run(Path projectRoot, Path output, String classpath) throws IOException {
+    void run(Path projectRoot, Path output, String classpath, String oldJsonPath) throws IOException {
         this.root = projectRoot;
 
         List<Path> javaFiles = new ArrayList<>();
         collectJavaFiles(root, javaFiles);
+
+        // 增量模式:读取旧结果,算出 变更+新增+受影响(直接依赖方) 的脏文件集
+        JsonObject old = null;
+        if (oldJsonPath != null && Files.isRegularFile(Paths.get(oldJsonPath))) {
+            try {
+                old = JsonParser.parseString(
+                        Files.readString(Paths.get(oldJsonPath), StandardCharsets.UTF_8)).getAsJsonObject();
+            } catch (Exception ex) {
+                System.err.println("旧 analysis.json 读取失败,退回全量: " + ex.getMessage());
+            }
+        }
+        if (old != null && old.has("file_hashes") && old.has("method_sig_map")) {
+            Map<String, String> newHashes = computeFileHashes(javaFiles);
+            JsonObject oldHashes = old.getAsJsonObject("file_hashes");
+            Set<String> changed = new HashSet<>();
+            for (Map.Entry<String, String> e : newHashes.entrySet()) {
+                JsonElement oh = oldHashes.get(e.getKey());
+                if (oh == null || !oh.getAsString().equals(e.getValue())) changed.add(e.getKey());
+            }
+            // 直接依赖方(旧 import 边指向变更文件的源文件)也重解析,吸收签名变化
+            Set<String> dirty = new HashSet<>(changed);
+            if (old.has("edges")) {
+                for (JsonElement el : old.getAsJsonArray("edges")) {
+                    JsonObject edge = el.getAsJsonObject();
+                    if (!"import".equals(edge.get("type").getAsString())) continue;
+                    String tgtFile = fileOfId(edge.get("target").getAsString());
+                    if (changed.contains(tgtFile)) dirty.add(fileOfId(edge.get("source").getAsString()));
+                }
+            }
+            this.dirtyFiles = dirty;
+        } else if (oldJsonPath != null) {
+            old = null; // 旧格式缺 method_sig_map,无法增量
+        }
 
         // 第一遍:普通解析,拿包名推断源码根(处理 src/main/java 等布局)
         JavaParser plain = new JavaParser(new ParserConfiguration()
@@ -132,11 +193,42 @@ public class Main {
         units.values().forEach(symbolSolver::inject);
 
         NodeDto tree = buildTree();
+
+        // 增量:未变文件的 全限定签名->节点id 直接复用旧表(避免逐方法 resolve,这是最耗时的一步)
+        if (dirtyFiles != null && old != null) {
+            JsonObject oldSigMap = old.getAsJsonObject("method_sig_map");
+            for (Map.Entry<String, JsonElement> e : oldSigMap.entrySet()) {
+                String id = e.getValue().getAsString();
+                if (!dirtyFiles.contains(fileOfId(id)) && allNodeIds.contains(id)) {
+                    methodSigToId.putIfAbsent(e.getKey(), id);
+                }
+            }
+        }
+
         resolveImports();
         resolveInheritsAndCalls();
 
+        // 增量:未变文件贡献的 call/inherit 边直接复用(两端节点仍存在才保留,清理悬空边)
+        if (dirtyFiles != null && old != null && old.has("edges")) {
+            for (JsonElement el : old.getAsJsonArray("edges")) {
+                JsonObject edge = el.getAsJsonObject();
+                String type = edge.get("type").getAsString();
+                if ("import".equals(type)) continue; // import 边已全量重算
+                String src = edge.get("source").getAsString();
+                String tgt = edge.get("target").getAsString();
+                if (dirtyFiles.contains(fileOfId(src))) continue;
+                if (!allNodeIds.contains(src) || !allNodeIds.contains(tgt)) continue;
+                String key = src + "|" + tgt + "|" + type;
+                if (!edges.containsKey(key)) {
+                    EdgeDto dto = new EdgeDto(src, tgt, type);
+                    dto.weight = edge.get("weight").getAsInt();
+                    edges.put(key, dto);
+                }
+            }
+        }
+
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schema_version", 1);
+        result.put("schema_version", 2);
         Map<String, Object> project = new LinkedHashMap<>();
         project.put("name", root.getFileName().toString());
         project.put("root", root.toString());
@@ -154,6 +246,10 @@ public class Main {
         result.put("edges", new ArrayList<>(edges.values()));
         result.put("position_index", positionIndex);
         result.put("file_hashes", computeFileHashes(javaFiles));
+        entrypoints.sort(Comparator.<EntryDto, String>comparing(x -> x.kind)
+                .thenComparing(x -> x.path).thenComparing(x -> x.node));
+        result.put("entrypoints", entrypoints);
+        result.put("method_sig_map", methodSigToId);
         Map<String, Object> ai = new LinkedHashMap<>();
         ai.put("overview_md", null);
         ai.put("entries", new ArrayList<>());
@@ -164,9 +260,15 @@ public class Main {
         Files.createDirectories(output.toAbsolutePath().getParent());
         Files.writeString(output, gson.toJson(result), StandardCharsets.UTF_8);
         System.out.println("完成: " + units.size() + " 个文件, " + nodeCount
-                + " 个节点, " + edges.size() + " 条边"
+                + " 个节点, " + edges.size() + " 条边, " + entrypoints.size() + " 个入口"
                 + (jarCount > 0 ? (", classpath jars=" + jarCount) : "")
+                + (dirtyFiles != null ? (", 增量重解析 " + dirtyFiles.size() + "/" + units.size() + " 文件") : "")
                 + " -> " + output);
+    }
+
+    static String fileOfId(String id) {
+        int i = id.indexOf("::");
+        return i >= 0 ? id.substring(0, i) : id;
     }
 
     static List<String> splitClasspath(String classpath) {
@@ -192,9 +294,10 @@ public class Main {
         Map<String, String> map = new LinkedHashMap<>();
         for (Path f : files) {
             try {
-                var st = Files.getLastModifiedTime(f);
+                // 纳秒精度,与 Python 侧 store.compute_file_hashes 的 st_mtime_ns:size 完全一致
+                long ns = Files.getLastModifiedTime(f).to(java.util.concurrent.TimeUnit.NANOSECONDS);
                 long size = Files.size(f);
-                map.put(rel(f), st.toMillis() * 1_000_000L + ":" + size);
+                map.put(rel(f), ns + ":" + size);
             } catch (IOException ignored) { }
         }
         return map;
@@ -225,6 +328,7 @@ public class Main {
 
     NodeDto buildTree() {
         NodeDto rootNode = new NodeDto("root", "project", root.getFileName().toString(), "");
+        allNodeIds.add("root");
         Map<String, NodeDto> dirNodes = new HashMap<>();
         dirNodes.put("", rootNode);
 
@@ -238,6 +342,7 @@ public class Main {
             module.start_line = 1;
             module.end_line = cu.getRange().map(r -> r.end.line).orElse(null);
             parent.children.add(module);
+            allNodeIds.add(relPath);
             nodeCount++;
 
             List<PosEntry> index = new ArrayList<>();
@@ -264,8 +369,41 @@ public class Main {
         NodeDto node = new NodeDto(relDir, "package", name, relDir);
         parent.children.add(node);
         dirNodes.put(relDir, node);
+        allNodeIds.add(relDir);
         nodeCount++;
         return node;
+    }
+
+    // ---------- Spring 入口识别(纯语法) ----------
+
+    static final Map<String, String> MAPPING_ANN = Map.of(
+            "GetMapping", "GET", "PostMapping", "POST", "PutMapping", "PUT",
+            "DeleteMapping", "DELETE", "PatchMapping", "PATCH", "RequestMapping", "ANY");
+
+    /** 从映射注解中取路径:@X("/a")、@X(value="/a")、@X(path="/a")、@X({"/a","/b"}) 取首个。 */
+    static String annotationPath(AnnotationExpr a) {
+        if (a == null) return "";
+        Expression value = null;
+        if (a instanceof SingleMemberAnnotationExpr sm) {
+            value = sm.getMemberValue();
+        } else if (a instanceof NormalAnnotationExpr na) {
+            for (var pair : na.getPairs()) {
+                String n = pair.getNameAsString();
+                if (n.equals("value") || n.equals("path")) { value = pair.getValue(); break; }
+            }
+        }
+        if (value instanceof ArrayInitializerExpr arr && !arr.getValues().isEmpty()) {
+            value = arr.getValues().get(0);
+        }
+        if (value instanceof StringLiteralExpr s) return s.getValue();
+        return "";
+    }
+
+    static String joinPaths(String base, String sub) {
+        String p = (base + (sub.startsWith("/") || base.endsWith("/") || sub.isEmpty() ? "" : "/") + sub);
+        if (p.isEmpty()) p = "/";
+        if (!p.startsWith("/")) p = "/" + p;
+        return p.replaceAll("//+", "/");
     }
 
     void collectType(String relPath, String pkg, TypeDeclaration<?> td,
@@ -278,6 +416,7 @@ public class Main {
         node.docstring = td.getJavadocComment()
                 .map(c -> c.getContent().replaceAll("(?m)^\\s*\\*\\s?", "").trim()).orElse(null);
         parent.children.add(node);
+        allNodeIds.add(id);
         nodeCount++;
         if (node.start_line != null) index.add(new PosEntry(node.start_line, node.end_line, id));
 
@@ -287,17 +426,20 @@ public class Main {
         // 内部类的二进制名(Outer$Inner)也登记,提升解析命中率
         typeToClassId.putIfAbsent(fqn.replace('.', '$'), id);
 
+        // Spring 控制器:类级 @RequestMapping 作为方法路径前缀
+        String basePath = annotationPath(td.getAnnotationByName("RequestMapping").orElse(null));
+
         for (BodyDeclaration<?> member : td.getMembers()) {
             if (member instanceof TypeDeclaration<?> nested) {
                 collectType(relPath, pkg, nested, node, qual, index);
             } else if (member instanceof CallableDeclaration<?> callable) {
-                collectCallable(relPath, qual, callable, node, index);
+                collectCallable(relPath, qual, callable, node, index, basePath);
             }
         }
     }
 
     void collectCallable(String relPath, String classQual, CallableDeclaration<?> cd,
-                         NodeDto parent, List<PosEntry> index) {
+                         NodeDto parent, List<PosEntry> index, String basePath) {
         String sig = cd.getSignature().asString();     // 如 foo(int, String)
         String id = relPath + "::" + classQual + "." + sig;
         NodeDto node = new NodeDto(id, "function", cd.getNameAsString(), relPath);
@@ -306,10 +448,27 @@ public class Main {
         node.docstring = cd.getJavadocComment()
                 .map(c -> c.getContent().replaceAll("(?m)^\\s*\\*\\s?", "").trim()).orElse(null);
         parent.children.add(node);
+        allNodeIds.add(id);
         nodeCount++;
         if (node.start_line != null) index.add(new PosEntry(node.start_line, node.end_line, id));
 
-        // 全限定签名 -> 节点 id(调用边解析用)
+        if (cd instanceof MethodDeclaration md) {
+            // Spring MVC 映射注解 -> HTTP 入口
+            for (AnnotationExpr ann : md.getAnnotations()) {
+                String httpMethod = MAPPING_ANN.get(ann.getNameAsString());
+                if (httpMethod != null) {
+                    entrypoints.add(new EntryDto("http", httpMethod,
+                            joinPaths(basePath, annotationPath(ann)), id));
+                }
+            }
+            // public static void main -> 程序入口
+            if (md.getNameAsString().equals("main") && md.isStatic() && md.isPublic()) {
+                entrypoints.add(new EntryDto("main", "", "java " + classQual, id));
+            }
+        }
+
+        // 全限定签名 -> 节点 id(调用边解析用);增量模式下未变文件复用旧表,跳过昂贵的 resolve
+        if (dirtyFiles != null && !dirtyFiles.contains(relPath)) return;
         try {
             String qsig;
             if (cd instanceof MethodDeclaration md) qsig = md.resolve().getQualifiedSignature();
@@ -341,6 +500,8 @@ public class Main {
         for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
             String relPath = e.getKey();
             CompilationUnit cu = e.getValue();
+            // 增量模式:未变文件的 call/inherit 边由旧结果合并,跳过昂贵解析
+            if (dirtyFiles != null && !dirtyFiles.contains(relPath)) continue;
 
             cu.findAll(ClassOrInterfaceDeclaration.class).forEach(cls -> {
                 String childId = classIdOf(relPath, cls);
@@ -392,24 +553,29 @@ public class Main {
         }
     }
 
-    /** 调用点所在的最近函数节点 id;不在函数内则退回类/文件节点。 */
+    /** 调用点所在的最近“具名”函数节点 id;匿名类/枚举常量体内的方法向外归属到外层具名方法;
+     *  不在函数内则退回类/文件节点。 */
     String enclosingId(String relPath, Node n) {
-        Optional<CallableDeclaration> callable = n.findAncestor(CallableDeclaration.class);
-        if (callable.isPresent()) {
+        Node cur = n;
+        while (cur != null) {
+            Optional<CallableDeclaration> callable = cur.findAncestor(CallableDeclaration.class);
+            if (callable.isEmpty()) break;
             CallableDeclaration<?> cd = callable.get();
             Optional<TypeDeclaration> owner = cd.findAncestor(TypeDeclaration.class);
             if (owner.isPresent()) {
                 String classId = classIdOf(relPath, owner.get());
                 if (classId != null) {
                     String qual = classId.substring(classId.indexOf("::") + 2);
-                    return relPath + "::" + qual + "." + cd.getSignature().asString();
+                    String id = relPath + "::" + qual + "." + cd.getSignature().asString();
+                    if (allNodeIds.contains(id)) return id;
                 }
             }
+            cur = cd; // 合成 id 不是真实节点(匿名类方法等),继续向上找外层具名方法
         }
         Optional<TypeDeclaration> type = n.findAncestor(TypeDeclaration.class);
         if (type.isPresent()) {
             String classId = classIdOf(relPath, type.get());
-            if (classId != null) return classId;
+            if (classId != null && allNodeIds.contains(classId)) return classId;
         }
         return relPath;
     }

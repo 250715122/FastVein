@@ -69,6 +69,14 @@ def test_position_index_and_hashes(sample_analysis):
     assert set(hashes) >= {"main.py", "app.py", "pkg/models.py", "pkg/service.py"}
 
 
+def test_entrypoints_detected(sample_analysis):
+    eps = {(e["kind"], e["method"], e["path"], e["node"]) for e in sample_analysis["entrypoints"]}
+    assert ("http", "GET", "/users", "app.py::list_users") in eps
+    assert ("http", "POST", "/users", "app.py::add_user") in eps
+    assert ("http", "GET", "/health", "app.py::health") in eps
+    assert ("main", "", "python main.py", "main.py") in eps
+
+
 def test_stats_consistent(sample_analysis):
     stats = sample_analysis["project"]["stats"]
     assert stats["files"] == 5
