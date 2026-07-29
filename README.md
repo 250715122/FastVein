@@ -1,12 +1,13 @@
 # CodeMap - 源码可视化解读工具
 
-以**静态分析为骨架**的源码可视化工具:指定一个仓库(支持 **Python / Java**),得到可逐层下钻的代码结构地图(结构/依赖/调用),左图右码双向联动;大模型只作轻量辅助(总览讲解 + 功能入口识别),细致解读由用户圈选后按需触发。设计详见 [设计方案.md](设计方案.md),操作说明详见 [使用手册.md](使用手册.md)。
+以**静态分析为骨架**的源码可视化工具:指定一个仓库(支持 **Python / Java / TypeScript·JavaScript**),得到可逐层下钻的代码结构地图(结构/依赖/调用),左图右码双向联动;大模型只作轻量辅助(总览讲解 + 功能入口识别),细致解读由用户圈选后按需触发。设计详见 [设计方案.md](设计方案.md),操作说明详见 [使用手册.md](使用手册.md),后续改进项详见 [改进建议.md](改进建议.md)。
 
 ## 目录
 
 ```
 analyzer/                Python 后端:静态分析引擎 + FastAPI 服务 + LLM 轻量层
 analyzer/java-analyzer/  Java 分析器(JavaParser + SymbolSolver,Maven 构建)
+analyzer/ts-analyzer/    TypeScript/JS 分析器(TS Compiler API,Node 脚本)
 web/                     前端:Vite + React + React Flow + ELK.js + Monaco Editor
 ```
 
@@ -15,6 +16,7 @@ web/                     前端:Vite + React + React Flow + ELK.js + Monaco Edit
 - Python 3.12+(依赖:`pip install -r analyzer/requirements.txt`)
 - Node.js 18+(`cd web && npm install`)
 - 分析 Java 项目时:JDK 21 + Maven(构建一次分析器:`cd analyzer/java-analyzer && mvn package`)
+- 分析 TS/JS 项目时:Node.js(安装一次依赖:`cd analyzer/ts-analyzer && npm install`)
 - AI 功能:在 `analyzer/.env` 配置 `OPENAI_API_KEY`(可选 `OPENAI_MODEL`,默认 gpt-4o-mini;`OPENAI_BASE_URL` 支持兼容接口)
 
 ## 启动
@@ -33,7 +35,7 @@ cd web
 npm run dev
 ```
 
-浏览器打开 http://localhost:5173 ,首页输入**本地仓库路径**或 **Git 仓库地址**开始分析(自动识别 Python / Java 项目)。
+浏览器打开 http://localhost:5173 ,首页输入**本地仓库路径**或 **Git 仓库地址**开始分析(自动识别 Python / Java / TS·JS 项目)。分析为**异步任务**,页面实时显示进度条(解析文件 x/y);Python 项目可勾选「深度解析」用 jedi 类型推断找回更多调用边(明显更慢,适合中小项目)。
 
 也可以用命令行直接产出 analysis.json:
 
@@ -42,10 +44,15 @@ cd analyzer
 python -m codemap.cli D:\repos\某个项目 -o data\analysis.json
 ```
 
+## 打包分发
+
+`build_dist.bat` 一键产出 `dist\CodeMap.exe`(约 36MB,需先 `pip install pyinstaller`):前端构建产物由后端静态托管,双击 exe 即启动并自动打开浏览器,分析数据存在 exe 旁的 `data\` 目录。Python 分析开箱即用;Java 分析需本机 JDK 21,TS/JS 分析需本机 Node.js;AI 需在 exe 旁放 `.env`。
+
 ## 使用
 
 - **单击**图谱节点:右侧 Monaco 打开所在完整文件并高亮该节点的起止行;
 - **双击**节点:下钻进入内部(面包屑可返回任意上层),深度随代码真实结构(包 → 模块 → 类 → 函数);
+- **⊞ 原图展开**:不切层,把节点的子节点以分组框形式摊开在当前画布上(可同时展开多个包对照看,边自动细化到子节点级),⊟ 收起;
 - **悬停**节点 300ms:浮出预览(文件:行号、签名、docstring 前几行);
 - **点击代码**任意行:反查最内层节点,图谱自动切层并选中(码 → 图 反向联动);
 - **调用链视图**:选中节点后点「看调用链」,可切换 **下游(它调用谁)/ 上游(谁调用它,影响面分析)/ 双向**,深度 1–6;
@@ -81,5 +88,6 @@ python -m codemap.cli D:\repos\某个项目 -o data\analysis.json
 - [x] 阶段四:轻量 LLM 层(功能入口识别 + 总览讲解)+ 圈选按需 AI 解读
 - [x] 增强:调用链视图、过滤聚焦、多项目缓存、增量/过期检测、Java classpath、Python 边置信度
 - [x] 整批升级:分层重构(zustand / routers+services)+ 规范工具链 + 测试基线;方向调用链/历史/悬停/导出;框架入口识别/代码体检/Java 真增量
-- [ ] 阶段五:GitHub 地址异步分析队列、搜索增强
+- [x] 增强二期:Python jedi 深度解析 + 局部类型传播;TS/JS 分析器;大图性能(Worker 布局/可视区渲染);原图展开;异步分析队列 + SSE 进度;打包分发(单 exe)
+- [ ] 待办清单见 [改进建议.md](改进建议.md)(Git 热点、架构 diff、书签笔记、图片导出、项目问答、CI 固化等)
 - [ ] 预留:IntelliJ IDEA 深度集成(当前仅保留 63342 跳转按钮)
