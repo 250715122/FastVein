@@ -269,6 +269,47 @@ body {
 .code-node:hover {
   border-color: #4a5268;
 }
+.expand-btn {
+  margin-left: 6px;
+  padding: 0 4px;
+  background: transparent;
+  border: 1px solid #3a4154;
+  border-radius: 4px;
+  color: #9aa1af;
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+}
+.expand-btn:hover {
+  color: #e8eaf0;
+  border-color: #5b8def;
+}
+/* 原图展开的分组框 */
+.code-group {
+  width: 100%;
+  height: 100%;
+  background: rgba(91, 141, 239, 0.05);
+  border: 1.5px dashed #3d4566;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.code-group.selected {
+  border-color: #5b8def;
+  box-shadow: 0 0 0 2px rgba(91, 141, 239, 0.25);
+}
+.code-group .group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #cfd4e0;
+  border-bottom: 1px dashed #2c3242;
+}
+.code-group .group-head .expand-btn {
+  margin-left: auto;
+}
 .code-node.selected {
   border-color: #5b8def;
   box-shadow: 0 0 0 3px rgba(91, 141, 239, 0.25);
@@ -625,6 +666,45 @@ body {
   color: #9aa1af;
   font-size: 12px;
   margin-top: 6px;
+}
+.landing .deep-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+  cursor: pointer;
+}
+.progress-box {
+  margin-top: 12px;
+}
+.progress-bar {
+  height: 6px;
+  background: #232838;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.progress-fill {
+  height: 100%;
+  background: #5b8def;
+  border-radius: 3px;
+  transition: width 0.3s;
+}
+.progress-fill.indeterminate {
+  width: 35%;
+  animation: progress-slide 1.2s ease-in-out infinite;
+}
+@keyframes progress-slide {
+  0% {
+    margin-left: -35%;
+  }
+  100% {
+    margin-left: 100%;
+  }
+}
+.progress-msg {
+  margin: 6px 0 0;
+  color: #9aa1af;
+  font-size: 12px;
 }
 .landing input {
   padding: 9px 12px;

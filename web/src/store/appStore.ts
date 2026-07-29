@@ -62,6 +62,8 @@ interface AppState {
   mode: ViewMode;
   filters: GraphFilters;
   query: string;
+  /** 结构视图下"原图展开"的节点 id 列表(随焦点层级切换清空) */
+  expandedIds: string[];
 
   past: ViewSnapshot[];
   future: ViewSnapshot[];
@@ -85,6 +87,7 @@ interface AppState {
   setMode: (m: ViewMode) => void;
   setFilters: (f: GraphFilters) => void;
   setFocusId: (id: string) => void;
+  toggleExpand: (node: TreeNode) => void;
 
   openNodeCode: (node: TreeNode) => Promise<void>;
   selectNode: (node: TreeNode) => void;
@@ -125,7 +128,7 @@ export const useAppStore = create<AppState>((set, get) => {
   };
 
   const restore = (snap: ViewSnapshot) => {
-    set({ mode: snap.mode, focusId: snap.focusId, selectedId: snap.selectedId });
+    set({ mode: snap.mode, focusId: snap.focusId, selectedId: snap.selectedId, expandedIds: [] });
     if (snap.selectedId) {
       const node = get().idx?.nodeMap.get(snap.selectedId);
       if (node) void get().openNodeCode(node);
@@ -146,6 +149,7 @@ export const useAppStore = create<AppState>((set, get) => {
     mode: "structure",
     filters: DEFAULT_FILTERS,
     query: "",
+    expandedIds: [],
 
     past: [],
     future: [],
@@ -190,7 +194,15 @@ export const useAppStore = create<AppState>((set, get) => {
     setFocusId: (focusId) => {
       if (focusId === get().focusId) return;
       pushHistory();
-      set({ focusId });
+      set({ focusId, expandedIds: [] });
+    },
+
+    toggleExpand: (node) => {
+      set((s) => ({
+        expandedIds: s.expandedIds.includes(node.id)
+          ? s.expandedIds.filter((id) => id !== node.id)
+          : [...s.expandedIds, node.id],
+      }));
     },
 
     openNodeCode: async (node) => {
@@ -221,7 +233,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       if (node.children.length > 0) {
         pushHistory();
-        set({ focusId: node.id, selectedId: null });
+        set({ focusId: node.id, selectedId: null, expandedIds: [] });
       } else {
         selectNode(node);
       }
@@ -255,6 +267,7 @@ export const useAppStore = create<AppState>((set, get) => {
         focusId: node.children.length > 0 && node.kind === "package" ? node.id : (parent ?? "root"),
         selectedId: node.id,
         query: "",
+        expandedIds: [],
       });
       void openNodeCode(node);
     },
@@ -306,6 +319,7 @@ export const useAppStore = create<AppState>((set, get) => {
         mode: "structure",
         past: [],
         future: [],
+        expandedIds: [],
         healthReport: null,
         healthOpen: false,
         entryOpen: false,
@@ -323,6 +337,7 @@ export const useAppStore = create<AppState>((set, get) => {
         highlight: null,
         past: [],
         future: [],
+        expandedIds: [],
         healthReport: null,
         healthOpen: false,
         entryOpen: false,

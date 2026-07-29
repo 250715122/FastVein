@@ -17,19 +17,23 @@ import "@xyflow/react/dist/style.css";
 import type { AggEdge } from "../model";
 import { kindIcon, kindLabel } from "../model";
 import type { EdgeType, TreeNode } from "../types";
-import { layoutLevel } from "./layout";
+import { layoutLevel, type LevelLayout } from "./layout";
 
 interface GraphPanelProps {
   levelNodes: TreeNode[];
   levelEdges: AggEdge[];
+  expandedChildren: Map<string, TreeNode[]>;
   selectedId: string | null;
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
+  onToggleExpand: (node: TreeNode) => void;
 }
 
 interface CodeNodeData extends Record<string, unknown> {
   tree: TreeNode;
   selected: boolean;
+  expandable: boolean;
+  onToggleExpand?: (node: TreeNode) => void;
 }
 
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
@@ -47,6 +51,18 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
         {kindLabel(n.kind)}
         {n.start_line != null && n.end_line != null && ` · ${n.end_line - n.start_line + 1} 行`}
         {drillable && <span className="drill-badge">{n.children.length} 项 ▾</span>}
+        {data.expandable && data.onToggleExpand && (
+          <button
+            className="expand-btn"
+            title="在原图展开子节点"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onToggleExpand!(n);
+            }}
+          >
+            ⊞
+          </button>
+        )}
       </div>
       {/* 悬停 300ms 后浮出的预览(CSS transition-delay 控制) */}
       <div className="node-tip">
@@ -62,7 +78,38 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   );
 }
 
-const nodeTypes = { code: CodeNode };
+interface GroupNodeData extends Record<string, unknown> {
+  tree: TreeNode;
+  selected: boolean;
+  onToggleExpand?: (node: TreeNode) => void;
+}
+
+/** 原图展开的分组框:标题栏 + 收起按钮,子节点由 React Flow 以 parentId 渲染进来 */
+function GroupNode({ data }: NodeProps<FlowNode<GroupNodeData>>) {
+  const n = data.tree;
+  return (
+    <div className={`code-group kind-${n.kind}${data.selected ? " selected" : ""}`}>
+      <Handle type="target" position={Position.Top} className="port" />
+      <div className="group-head">
+        <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
+        <span className="node-name">{n.name}</span>
+        <button
+          className="expand-btn"
+          title="收起"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onToggleExpand?.(n);
+          }}
+        >
+          ⊟
+        </button>
+      </div>
+      <Handle type="source" position={Position.Bottom} className="port" />
+    </div>
+  );
+}
+
+const nodeTypes = { code: CodeNode, codeGroup: GroupNode };
 
 const EDGE_STYLE: Record<EdgeType, { stroke: string; dash?: string }> = {
   call: { stroke: "#5b8def" },
@@ -70,44 +117,89 @@ const EDGE_STYLE: Record<EdgeType, { stroke: string; dash?: string }> = {
   inherit: { stroke: "#c678dd" },
 };
 
-interface LaidNode {
-  node: TreeNode;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 function InnerGraph(props: GraphPanelProps) {
-  const { levelNodes, levelEdges, selectedId, onSelect, onDrill } = props;
-  const [laidNodes, setLaidNodes] = useState<LaidNode[]>([]);
+  const {
+    levelNodes,
+    levelEdges,
+    expandedChildren,
+    selectedId,
+    onSelect,
+    onDrill,
+    onToggleExpand,
+  } = props;
+  const [layout, setLayout] = useState<LevelLayout>({ top: [], groups: new Map() });
   const { fitView } = useReactFlow();
 
   // 布局只随层级内容变化重算(异步 ELK);选中态由 useMemo 派生
   useEffect(() => {
     let cancelled = false;
-    layoutLevel(levelNodes, levelEdges).then((laid) => {
+    layoutLevel(levelNodes, levelEdges, expandedChildren).then((laid) => {
       if (cancelled) return;
-      setLaidNodes(laid);
+      setLayout(laid);
       requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300 }));
     });
     return () => {
       cancelled = true;
     };
-  }, [levelNodes, levelEdges, fitView]);
+  }, [levelNodes, levelEdges, expandedChildren, fitView]);
 
-  const flowNodes = useMemo<FlowNode<CodeNodeData>[]>(
-    () =>
-      laidNodes.map((l) => ({
-        id: l.node.id,
-        type: "code",
-        position: { x: l.x, y: l.y },
-        width: l.width,
-        height: l.height,
-        data: { tree: l.node, selected: l.node.id === selectedId },
-      })),
-    [laidNodes, selectedId],
-  );
+  const flowNodes = useMemo<FlowNode[]>(() => {
+    const out: FlowNode[] = [];
+    for (const l of layout.top) {
+      const isGroup = layout.groups.has(l.node.id);
+      if (isGroup) {
+        out.push({
+          id: l.node.id,
+          type: "codeGroup",
+          position: { x: l.x, y: l.y },
+          width: l.width,
+          height: l.height,
+          data: {
+            tree: l.node,
+            selected: l.node.id === selectedId,
+            onToggleExpand,
+          } satisfies GroupNodeData,
+        });
+      } else {
+        out.push({
+          id: l.node.id,
+          type: "code",
+          position: { x: l.x, y: l.y },
+          width: l.width,
+          height: l.height,
+          data: {
+            tree: l.node,
+            selected: l.node.id === selectedId,
+            expandable: l.node.children.length > 0,
+            onToggleExpand,
+          } satisfies CodeNodeData,
+        });
+      }
+    }
+    // 子节点必须排在父节点之后(React Flow 要求)
+    for (const [gid, kids] of layout.groups) {
+      for (const k of kids) {
+        out.push({
+          id: k.node.id,
+          type: "code",
+          position: { x: k.x, y: k.y },
+          width: k.width,
+          height: k.height,
+          parentId: gid,
+          extent: "parent",
+          data: {
+            tree: k.node,
+            selected: k.node.id === selectedId,
+            expandable: false,
+          } satisfies CodeNodeData,
+        });
+      }
+    }
+    return out;
+  }, [layout, selectedId, onToggleExpand]);
+
+  // 密集图降级:标签与小地图是大图渲染的主要开销
+  const dense = levelNodes.length > 200 || levelEdges.length > 400;
 
   const flowEdges = useMemo<FlowEdge[]>(
     () =>
@@ -117,7 +209,7 @@ function InnerGraph(props: GraphPanelProps) {
           id: `e${i}`,
           source: e.source,
           target: e.target,
-          label: e.type === "call" && e.weight > 1 ? `${e.weight}` : undefined,
+          label: !dense && e.type === "call" && e.weight > 1 ? `${e.weight}` : undefined,
           style: {
             stroke: st.stroke,
             strokeDasharray: e.confidence === "heuristic" ? "2 3" : st.dash,
@@ -131,7 +223,7 @@ function InnerGraph(props: GraphPanelProps) {
           title: e.confidence === "heuristic" ? "启发式边(置信度较低)" : undefined,
         };
       }),
-    [levelEdges],
+    [levelEdges, dense],
   );
 
   return (
@@ -145,10 +237,11 @@ function InnerGraph(props: GraphPanelProps) {
       proOptions={{ hideAttribution: true }}
       nodesConnectable={false}
       nodesDraggable
+      onlyRenderVisibleElements
       colorMode="dark"
     >
       <Background gap={24} size={1.5} />
-      <MiniMap pannable zoomable className="minimap" />
+      {levelNodes.length <= 500 && <MiniMap pannable zoomable className="minimap" />}
       <Controls showInteractive={false} />
     </ReactFlow>
   );

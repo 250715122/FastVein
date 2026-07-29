@@ -23,10 +23,12 @@ export default function App() {
   const highlight = useAppStore((s) => s.highlight);
   const mode = useAppStore((s) => s.mode);
   const filters = useAppStore((s) => s.filters);
+  const expandedIds = useAppStore((s) => s.expandedIds);
 
   const init = useAppStore((s) => s.init);
   const selectNode = useAppStore((s) => s.selectNode);
   const drillNode = useAppStore((s) => s.drillNode);
+  const toggleExpand = useAppStore((s) => s.toggleExpand);
   const lineClick = useAppStore((s) => s.lineClick);
   const openExplain = useAppStore((s) => s.openExplain);
 
@@ -70,9 +72,14 @@ export default function App() {
   }, []);
 
   const view = useMemo(() => {
-    if (!analysis || !idx) return { nodes: [] as TreeNode[], edges: [] };
-    return computeView(analysis, idx, focusId, selectedId, mode, filters);
-  }, [analysis, idx, focusId, selectedId, mode, filters]);
+    if (!analysis || !idx)
+      return {
+        nodes: [] as TreeNode[],
+        edges: [],
+        expandedChildren: new Map<string, TreeNode[]>(),
+      };
+    return computeView(analysis, idx, focusId, selectedId, mode, filters, expandedIds);
+  }, [analysis, idx, focusId, selectedId, mode, filters, expandedIds]);
 
   if (loading) return <div className="center-page">加载中…</div>;
   if (error && !analysis) return <div className="center-page error">{error}</div>;
@@ -98,9 +105,11 @@ export default function App() {
             <GraphPanel
               levelNodes={view.nodes}
               levelEdges={view.edges}
+              expandedChildren={view.expandedChildren}
               selectedId={selectedId}
               onSelect={selectNode}
               onDrill={drillNode}
+              onToggleExpand={toggleExpand}
             />
           )}
           <div className="legend">

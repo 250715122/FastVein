@@ -65,19 +65,29 @@ export function filterEdgeTypes(edges: RawEdge[], f: GraphFilters): RawEdge[] {
   });
 }
 
-/** 把叶子级边聚合到当前视图层。 */
+/** 把叶子级边聚合到当前视图层;展开的节点(expanded)多下钻一层到其子节点。 */
 export function aggregateEdges(
   edges: RawEdge[],
   focusId: string,
   idx: TreeIndex,
   filters: GraphFilters,
   selectedId: string | null,
+  expanded: Set<string> = new Set(),
 ): AggEdge[] {
   const filtered = filterEdgeTypes(edges, filters);
   const agg = new Map<string, AggEdge>();
+  const visibleAncestor = (leafId: string): string | null => {
+    const a = ancestorUnderFocus(leafId, focusId, idx);
+    if (!a) return null;
+    if (expanded.has(a) && leafId !== a) {
+      const deeper = ancestorUnderFocus(leafId, a, idx);
+      if (deeper) return deeper;
+    }
+    return a;
+  };
   for (const e of filtered) {
-    const s = ancestorUnderFocus(e.source, focusId, idx);
-    const t = ancestorUnderFocus(e.target, focusId, idx);
+    const s = visibleAncestor(e.source);
+    const t = visibleAncestor(e.target);
     if (!s || !t || s === t) continue;
     if (filters.hideNoise) {
       const sn = idx.nodeMap.get(s);
@@ -85,7 +95,7 @@ export function aggregateEdges(
       if ((sn && isNoiseNode(sn)) || (tn && isNoiseNode(tn))) continue;
     }
     if (filters.egoOnly && selectedId) {
-      const selAnc = ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId;
+      const selAnc = visibleAncestor(selectedId) ?? selectedId;
       if (s !== selAnc && t !== selAnc) continue;
     }
     const key = `${s}|${t}|${e.type}`;
@@ -247,6 +257,13 @@ export const DEFAULT_FILTERS: GraphFilters = {
   chainDirection: "out",
 };
 
+export interface ViewResult {
+  nodes: TreeNode[];
+  edges: AggEdge[];
+  /** 原图展开:节点 id -> 其可见子节点(仅结构视图) */
+  expandedChildren: Map<string, TreeNode[]>;
+}
+
 export function computeView(
   analysis: Analysis,
   idx: TreeIndex,
@@ -254,13 +271,29 @@ export function computeView(
   selectedId: string | null,
   mode: ViewMode,
   filters: GraphFilters,
-): { nodes: TreeNode[]; edges: AggEdge[] } {
+  expandedIds: string[] = [],
+): ViewResult {
+  const none = new Map<string, TreeNode[]>();
   if (mode === "callchain") {
-    if (!selectedId) return { nodes: [], edges: [] };
-    return buildCallChain(analysis, idx, selectedId, filters.callDepth, filters);
+    if (!selectedId) return { nodes: [], edges: [], expandedChildren: none };
+    return {
+      ...buildCallChain(analysis, idx, selectedId, filters.callDepth, filters),
+      expandedChildren: none,
+    };
   }
   const focus = idx.nodeMap.get(focusId) ?? analysis.tree;
   const nodes = visibleChildren(focus, filters);
-  const edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId);
-  return { nodes, edges };
+  // 只对当前层内、有可见子节点的节点生效
+  const expandedChildren = new Map<string, TreeNode[]>();
+  const levelIds = new Set(nodes.map((n) => n.id));
+  for (const id of expandedIds) {
+    if (!levelIds.has(id)) continue;
+    const n = idx.nodeMap.get(id);
+    if (!n) continue;
+    const kids = visibleChildren(n, filters);
+    if (kids.length > 0) expandedChildren.set(id, kids);
+  }
+  const expandedSet = new Set(expandedChildren.keys());
+  const edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet);
+  return { nodes, edges, expandedChildren };
 }
