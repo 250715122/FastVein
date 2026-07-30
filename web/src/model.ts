@@ -297,6 +297,108 @@ export function findPath(
   return { nodes, edges, direction };
 }
 
+// ---------- 场景走读:从入口沿 call 边生成"有顺序的阅读路线" ----------
+
+export interface WalkStep {
+  /** 调用层级(0 = 入口的直接调用) */
+  depth: number;
+  caller: string;
+  /** 被调用节点 id;为空字符串时表示"折叠占位"步骤 */
+  callee: string;
+  /** 调用点行号(caller 所在文件内),分析器未记录时为 null */
+  line: number | null;
+  /** 该 callee 已在前面步骤展开过,本步不再重复展开 */
+  revisit: boolean;
+  /** 此步为折叠占位时,被折叠的次要调用数 */
+  foldedCount?: number;
+}
+
+export interface Walkthrough {
+  entryId: string;
+  steps: WalkStep[];
+  truncated: boolean;
+}
+
+const WALK_MAX_DEPTH = 4;
+const WALK_MAX_STEPS = 120;
+const WALK_MAX_CALLS_PER_NODE = 8;
+
+/**
+ * 从入口函数沿 call 边 DFS 生成走读路线。
+ * 同一函数内的调用按调用点行号升序 = 近似执行顺序;
+ * 单个函数的调用超过上限时按 callee 核心度保留,其余折叠为一条占位步骤;
+ * 已展开过的 callee 标记 revisit 不再深入(防环、防重复)。
+ */
+export function buildWalkthrough(
+  analysis: Analysis,
+  idx: TreeIndex,
+  entryId: string,
+  corenessScores: Record<string, number> | null,
+): Walkthrough {
+  const out = new Map<string, RawEdge[]>();
+  for (const e of analysis.edges) {
+    if (e.type !== "call" || e.source === e.target) continue;
+    if (!out.has(e.source)) out.set(e.source, []);
+    out.get(e.source)!.push(e);
+  }
+
+  const expanded = new Set<string>([entryId]);
+  const steps: WalkStep[] = [];
+  let truncated = false;
+
+  const visit = (nodeId: string, depth: number) => {
+    if (depth >= WALK_MAX_DEPTH || truncated) return;
+    let events: { edge: RawEdge; line: number | null }[] = [];
+    for (const e of out.get(nodeId) ?? []) {
+      const t = idx.nodeMap.get(e.target);
+      if (!t || isNoiseNode(t)) continue;
+      if (e.lines && e.lines.length > 0) {
+        for (const ln of e.lines) events.push({ edge: e, line: ln });
+      } else {
+        events.push({ edge: e, line: null });
+      }
+    }
+    events.sort(
+      (a, b) => (a.line ?? Number.MAX_SAFE_INTEGER) - (b.line ?? Number.MAX_SAFE_INTEGER),
+    );
+    let folded = 0;
+    if (events.length > WALK_MAX_CALLS_PER_NODE) {
+      const ranked = events
+        .map((ev, i) => ({ i, s: corenessScores?.[ev.edge.target] ?? 0 }))
+        .sort((a, b) => b.s - a.s);
+      const keep = new Set(ranked.slice(0, WALK_MAX_CALLS_PER_NODE).map((x) => x.i));
+      folded = events.length - WALK_MAX_CALLS_PER_NODE;
+      events = events.filter((_, i) => keep.has(i));
+    }
+    for (const ev of events) {
+      if (steps.length >= WALK_MAX_STEPS) {
+        truncated = true;
+        return;
+      }
+      const callee = ev.edge.target;
+      const revisit = expanded.has(callee);
+      steps.push({ depth, caller: nodeId, callee, line: ev.line, revisit });
+      if (!revisit) {
+        expanded.add(callee);
+        visit(callee, depth + 1);
+      }
+    }
+    if (folded > 0 && steps.length < WALK_MAX_STEPS) {
+      steps.push({
+        depth,
+        caller: nodeId,
+        callee: "",
+        line: null,
+        revisit: false,
+        foldedCount: folded,
+      });
+    }
+  };
+
+  visit(entryId, 0);
+  return { entryId, steps, truncated };
+}
+
 /** 结构视图下的可见节点(应用噪声过滤)。 */
 export function visibleChildren(focus: TreeNode, filters: GraphFilters): TreeNode[] {
   let kids = focus.children;

@@ -7,6 +7,7 @@ export default function EntryDrawer() {
   const toggle = useAppStore((s) => s.toggleEntryPanel);
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
   const chainFromNodeId = useAppStore((s) => s.chainFromNodeId);
+  const startWalkthrough = useAppStore((s) => s.startWalkthrough);
 
   if (!open || !analysis) return null;
   const statics = analysis.entrypoints ?? [];
@@ -45,6 +46,16 @@ export default function EntryDrawer() {
               >
                 调用链
               </button>
+              <button
+                className="btn mini"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  startWalkthrough(e.node);
+                }}
+                title="从该入口开始场景走读(按执行顺序逐步看)"
+              >
+                走读
+              </button>
             </li>
           ))}
         </ul>
@@ -68,6 +79,16 @@ export default function EntryDrawer() {
                 title="从该入口看调用链"
               >
                 调用链
+              </button>
+              <button
+                className="btn mini"
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  startWalkthrough(e.node);
+                }}
+                title="从该入口开始场景走读(按执行顺序逐步看)"
+              >
+                走读
               </button>
             </li>
           ))}

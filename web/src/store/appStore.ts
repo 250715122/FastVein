@@ -139,6 +139,10 @@ interface AppState {
   /** 跳转落点脉冲:目标节点 id + 触发序号(动画重放用) */
   pulse: { id: string; seq: number } | null;
 
+  /** 场景走读:入口节点 id(null=面板关闭)与当前步骤下标(-1=未开始) */
+  walkEntryId: string | null;
+  walkStepIdx: number;
+
   // --- actions ---
   init: () => Promise<void>;
   setAnalysis: (a: Analysis | null) => void;
@@ -185,6 +189,12 @@ interface AppState {
   exitPath: () => void;
   /** 从 URL hash 恢复视图状态(首次加载用) */
   applyHashState: () => void;
+
+  startWalkthrough: (entryId: string) => void;
+  closeWalkthrough: () => void;
+  setWalkStep: (i: number) => void;
+  /** 走读步骤联动:图选中 callee 并脉冲,代码跳到 caller 的调用行 */
+  walkJump: (calleeId: string, callerPath: string | null, line: number | null) => void;
 
   openOverview: (force: boolean) => void;
   openExplain: (
@@ -274,6 +284,8 @@ export const useAppStore = create<AppState>((set, get) => {
     pathFrom: null,
     pathTo: null,
     pulse: null,
+    walkEntryId: null,
+    walkStepIdx: -1,
 
     init: async () => {
       try {
@@ -488,6 +500,8 @@ export const useAppStore = create<AppState>((set, get) => {
         recentNodeIds: [],
         pathFrom: null,
         pathTo: null,
+        walkEntryId: null,
+        walkStepIdx: -1,
       });
       get().setAnalysis(a);
       await get().reloadProjects();
@@ -512,6 +526,8 @@ export const useAppStore = create<AppState>((set, get) => {
         recentNodeIds: [],
         pathFrom: null,
         pathTo: null,
+        walkEntryId: null,
+        walkStepIdx: -1,
       });
     },
 
@@ -587,6 +603,41 @@ export const useAppStore = create<AppState>((set, get) => {
       if (fromId === toId) return;
       pushHistory();
       set({ pathFrom: fromId, pathTo: toId, mode: "path" });
+    },
+
+    startWalkthrough: (entryId) => {
+      pushHistory();
+      set({
+        walkEntryId: entryId,
+        walkStepIdx: -1,
+        mode: "structure",
+        entryOpen: false,
+        edgeDetail: null,
+      });
+    },
+
+    closeWalkthrough: () => set({ walkEntryId: null, walkStepIdx: -1 }),
+
+    setWalkStep: (i) => set({ walkStepIdx: i }),
+
+    walkJump: (calleeId, callerPath, line) => {
+      const { idx } = get();
+      const callee = idx?.nodeMap.get(calleeId);
+      if (!callee || !idx) return;
+      const parent = idx.parentMap.get(calleeId);
+      set({
+        mode: "structure",
+        focusId: parent ?? "root",
+        selectedId: calleeId,
+        expandedIds: [],
+      });
+      touchRecentNode(calleeId);
+      firePulse(calleeId);
+      if (callerPath && line != null) {
+        void get().openFileAtLine(callerPath, line);
+      } else {
+        void get().openNodeCode(callee);
+      }
     },
 
     swapPath: () => set((s) => ({ pathFrom: s.pathTo, pathTo: s.pathFrom })),

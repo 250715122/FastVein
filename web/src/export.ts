@@ -1,6 +1,6 @@
 /** 当前视图导出:Mermaid flowchart 文本与 Markdown 节点清单。 */
 
-import type { AggEdge } from "./model";
+import type { AggEdge, WalkStep } from "./model";
 import { kindLabel } from "./model";
 import type { TreeNode } from "./types";
 
@@ -39,6 +39,32 @@ export function buildMarkdown(title: string, nodes: TreeNode[], edges: AggEdge[]
   }
   lines.push("", "## 关系图", "", "```mermaid", buildMermaid(nodes, edges), "```", "");
   return lines.join("\n");
+}
+
+/** 走读路线导出为 Mermaid sequenceDiagram(参与者用别名,规避特殊字符) */
+export function buildWalkSequence(steps: WalkStep[], nameOf: (id: string) => string): string {
+  const alias = new Map<string, string>();
+  const ensure = (id: string): string => {
+    let a = alias.get(id);
+    if (!a) {
+      a = `p${alias.size}`;
+      alias.set(id, a);
+    }
+    return a;
+  };
+  const body: string[] = [];
+  for (const s of steps) {
+    if (!s.callee) continue;
+    const from = ensure(s.caller);
+    const to = ensure(s.callee);
+    const label = s.line != null ? `L${s.line}` : "call";
+    body.push(`    ${from}->>${to}: ${label}`);
+  }
+  const head = ["sequenceDiagram"];
+  for (const [id, a] of alias) {
+    head.push(`    participant ${a} as ${escapeLabel(nameOf(id))}`);
+  }
+  return [...head, ...body].join("\n");
 }
 
 export async function copyText(text: string): Promise<boolean> {

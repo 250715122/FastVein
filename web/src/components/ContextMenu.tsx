@@ -17,6 +17,7 @@ export default function ContextMenu() {
   const setPathFrom = useAppStore((s) => s.setPathFrom);
   const runPathTo = useAppStore((s) => s.runPathTo);
   const openExplain = useAppStore((s) => s.openExplain);
+  const startWalkthrough = useAppStore((s) => s.startWalkthrough);
 
   useEffect(() => {
     if (!menu) return;
@@ -68,6 +69,7 @@ export default function ContextMenu() {
         mode === "structure" &&
         item(expandedIds.includes(node.id) ? "收起(原图)" : "原图展开", () => toggleExpand(node))}
       {item("看调用链", () => chainFromNodeId(node.id))}
+      {item("场景走读(从此节点)", () => startWalkthrough(node.id))}
       <div className="ctx-sep" />
       {item("路径查询:设为起点", () => setPathFrom(node.id))}
       {pathFrom &&

@@ -10,6 +10,7 @@ import PathBar from "./components/PathBar";
 import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
 import TreeSidebar from "./components/TreeSidebar";
+import WalkPanel from "./components/WalkPanel";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
 import { computeView, encodeFilters, findPath } from "./model";
@@ -189,6 +190,7 @@ export default function App() {
               }}
             />
           )}
+          <WalkPanel />
           <div className="legend">
             <span>
               <i className="line call" /> 调用
