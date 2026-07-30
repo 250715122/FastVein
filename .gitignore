@@ -12,3 +12,6 @@ web/dist/
 dist/
 build-dist/
 __pycache__/
+analyzer/shots/
+analyzer/cor.json
+analyzer/shot.py
