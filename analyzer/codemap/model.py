@@ -12,7 +12,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 # v2: 新增顶层 entrypoints(静态识别的框架入口)与 Java 侧 method_sig_map(增量解析用)
-SCHEMA_VERSION = 2
+# v3: call 边新增 lines(调用点在源文件中的行号,去重升序,上限 20 个)
+SCHEMA_VERSION = 3
+
+# 每条边最多记录的调用点行号数(防止热点边撑大产物)
+MAX_EDGE_LINES = 20
 
 
 @dataclass
@@ -50,9 +54,15 @@ class Edge:
     type: str  # call | import | inherit
     weight: int = 1
     confidence: str = "certain"  # certain | heuristic
+    # 调用点行号(source 所在文件内,去重升序,上限 MAX_EDGE_LINES)
+    lines: list[int] = field(default_factory=list)
 
     def key(self) -> tuple[str, str, str]:
         return (self.source, self.target, self.type)
+
+    def add_line(self, line: int | None) -> None:
+        if line is not None and line not in self.lines and len(self.lines) < MAX_EDGE_LINES:
+            self.lines.append(line)
 
     def to_dict(self) -> dict[str, Any]:
         d = {
@@ -63,6 +73,8 @@ class Edge:
         }
         if self.confidence and self.confidence != "certain":
             d["confidence"] = self.confidence
+        if self.lines:
+            d["lines"] = sorted(self.lines)
         return d
 
 

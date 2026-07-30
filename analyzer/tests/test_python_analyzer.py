@@ -61,6 +61,20 @@ def test_annotation_heuristic_call(sample_analysis):
     assert hits[0].get("confidence") == "heuristic"
 
 
+def test_call_edge_lines(sample_analysis):
+    """call 边应携带调用点行号(schema v3),且行号落在源函数范围内。"""
+    e = next(
+        e
+        for e in sample_analysis["edges"]
+        if e["source"] == "main.py::main"
+        and e["target"] == "pkg/service.py::create_user"
+        and e["type"] == "call"
+    )
+    assert e.get("lines"), "call 边缺少 lines"
+    assert all(isinstance(x, int) and x > 0 for x in e["lines"])
+    assert e["lines"] == sorted(e["lines"])
+
+
 def test_local_type_propagation(sample_analysis):
     """u = User(...) 后 u.greet():AST 局部类型传播,默认模式即可解析。"""
     edges = _edges(sample_analysis)

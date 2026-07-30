@@ -244,15 +244,24 @@ function collectFile(sf) {
 
 // ---------- 边 ----------
 
-function addEdge(source, target, type, confidence = "certain") {
+const MAX_EDGE_LINES = 20;
+
+function addEdge(source, target, type, line = null) {
   if (source === target) return;
   const key = `${source}|${target}|${type}`;
-  const e = edges.get(key);
+  let e = edges.get(key);
   if (e) {
     e.weight++;
-    if (confidence === "certain") e.confidence = "certain";
   } else {
-    edges.set(key, { source, target, type, weight: 1, confidence });
+    e = { source, target, type, weight: 1, confidence: "certain" };
+    edges.set(key, e);
+  }
+  if (line != null) {
+    e.lines ??= [];
+    if (e.lines.length < MAX_EDGE_LINES && !e.lines.includes(line)) {
+      e.lines.push(line);
+      e.lines.sort((a, b) => a - b);
+    }
   }
 }
 
@@ -329,7 +338,7 @@ function resolveEdges(sf) {
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
       const targetId = idOfSymbol(checker.getSymbolAtLocation(callee));
-      if (targetId) addEdge(enclosingId(node), targetId, "call");
+      if (targetId) addEdge(enclosingId(node), targetId, "call", lineOf(sf, node.getStart(sf)));
 
       if (
         ts.isPropertyAccessExpression(callee) &&
@@ -356,7 +365,7 @@ function resolveEdges(sf) {
     // new X() -> 指向类节点
     if (ts.isNewExpression(node)) {
       const targetId = idOfSymbol(checker.getSymbolAtLocation(node.expression));
-      if (targetId) addEdge(enclosingId(node), targetId, "call");
+      if (targetId) addEdge(enclosingId(node), targetId, "call", lineOf(sf, node.getStart(sf)));
     }
 
     // extends / implements -> inherit 边
@@ -417,7 +426,7 @@ const edgeList = [...edges.values()].sort(
 entrypoints.sort((a, b) => (a.kind + a.path + a.node).localeCompare(b.kind + b.path + b.node));
 
 const result = {
-  schema_version: 2,
+  schema_version: 3,
   project: {
     name: path.basename(ROOT),
     root: ROOT,

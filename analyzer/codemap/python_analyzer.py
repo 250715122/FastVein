@@ -557,7 +557,7 @@ class PythonAnalyzer:
                 if resolved:
                     target, conf = resolved
                     if target != source:
-                        analyzer._add_edge(source, target, "call", conf)
+                        analyzer._add_edge(source, target, "call", conf, line=node.lineno)
                 else:
                     self._record_unresolved(source, node.func)
                 self.generic_visit(node)
@@ -679,11 +679,18 @@ class PythonAnalyzer:
                 if node_id:
                     targets.add(node_id)
             if len(targets) == 1:  # 推断歧义时放弃,不出可疑边
-                self._add_edge(source, targets.pop(), "call", "certain")
+                self._add_edge(source, targets.pop(), "call", "certain", line=line)
 
     # ---------- 工具 ----------
 
-    def _add_edge(self, source: str, target: str, type_: str, confidence: str = "certain") -> None:
+    def _add_edge(
+        self,
+        source: str,
+        target: str,
+        type_: str,
+        confidence: str = "certain",
+        line: int | None = None,
+    ) -> None:
         if source == target:
             return
         key = (source, target, type_)
@@ -699,6 +706,7 @@ class PythonAnalyzer:
                 type=type_,
                 confidence=confidence,
             )
+        self.edges[key].add_line(line)
 
 
 def analyze_python_project(root: str | Path, deep: bool = False, on_progress=None) -> Analysis:

@@ -59,8 +59,11 @@ public class Main {
     static class EdgeDto {
         String source, target, type;
         int weight = 1;
+        List<Integer> lines;  // 调用点行号(去重升序,上限 MAX_EDGE_LINES),无则不输出
         EdgeDto(String s, String t, String ty) { source = s; target = t; type = ty; }
     }
+
+    static final int MAX_EDGE_LINES = 20;
 
     static class PosEntry {
         int start, end;
@@ -228,13 +231,17 @@ public class Main {
                 if (!edges.containsKey(key)) {
                     EdgeDto dto = new EdgeDto(src, tgt, type);
                     dto.weight = edge.get("weight").getAsInt();
+                    if (edge.has("lines") && edge.get("lines").isJsonArray()) {
+                        dto.lines = new ArrayList<>();
+                        for (JsonElement ln : edge.getAsJsonArray("lines")) dto.lines.add(ln.getAsInt());
+                    }
                     edges.put(key, dto);
                 }
             }
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schema_version", 2);
+        result.put("schema_version", 3);
         Map<String, Object> project = new LinkedHashMap<>();
         project.put("name", root.getFileName().toString());
         project.put("root", root.toString());
@@ -527,7 +534,8 @@ public class Main {
                     String targetId = methodSigToId.get(qsig);
                     if (targetId != null) {
                         String src = enclosingId(relPath, call);
-                        if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call");
+                        Integer line = call.getBegin().map(p -> p.line).orElse(null);
+                        if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call", line);
                     }
                 } catch (Throwable ignored) { /* 无法解析的调用直接丢弃,不出假边 */ }
             });
@@ -541,7 +549,8 @@ public class Main {
                     }
                     if (targetId != null) {
                         String src = enclosingId(relPath, nw);
-                        if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call");
+                        Integer line = nw.getBegin().map(p -> p.line).orElse(null);
+                        if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call", line);
                     }
                 } catch (Throwable ignored) { }
             });
@@ -592,9 +601,20 @@ public class Main {
     }
 
     void addEdge(String source, String target, String type) {
+        addEdge(source, target, type, null);
+    }
+
+    void addEdge(String source, String target, String type, Integer line) {
         String key = source + "|" + target + "|" + type;
         EdgeDto ex = edges.get(key);
         if (ex != null) ex.weight++;
-        else edges.put(key, new EdgeDto(source, target, type));
+        else edges.put(key, ex = new EdgeDto(source, target, type));
+        if (line != null) {
+            if (ex.lines == null) ex.lines = new ArrayList<>();
+            if (ex.lines.size() < MAX_EDGE_LINES && !ex.lines.contains(line)) {
+                ex.lines.add(line);
+                Collections.sort(ex.lines);
+            }
+        }
     }
 }
