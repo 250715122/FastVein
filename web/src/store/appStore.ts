@@ -131,6 +131,9 @@ interface AppState {
   moduleNotes: Record<string, ModuleNote>;
   annotating: boolean;
 
+  /** 新项目导读向导当前步骤(-1=关闭,0..3) */
+  tourStep: number;
+
   /** 结构树侧栏是否展开 */
   sidebarOpen: boolean;
   /** 图上节点右键菜单(null=关闭) */
@@ -203,6 +206,13 @@ interface AppState {
   setWalkStep: (i: number) => void;
   /** 走读步骤联动:图选中 callee 并脉冲,代码跳到 caller 的调用行 */
   walkJump: (calleeId: string, callerPath: string | null, line: number | null) => void;
+
+  /** 打开导读向导(顶栏按钮或首次打开项目自动触发) */
+  startTour: () => void;
+  /** 进入导读某一步并执行该步的视图副作用 */
+  setTourStep: (step: number) => void;
+  /** 结束导读:还原向导改过的视图状态;markSeen 时记住本项目已看过 */
+  endTour: (opts?: { never?: boolean }) => void;
 
   /** 一次 LLM 调用批量标注模块业务概念(结果缓存,重复点击直接返回) */
   annotateModules: (force?: boolean) => Promise<void>;
@@ -290,6 +300,7 @@ export const useAppStore = create<AppState>((set, get) => {
     coreness: null,
     moduleNotes: {},
     annotating: false,
+    tourStep: -1,
 
     sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
@@ -358,6 +369,18 @@ export const useAppStore = create<AppState>((set, get) => {
         fetchModuleNotes()
           .then((n) => set({ moduleNotes: n }))
           .catch(() => set({ moduleNotes: {} }));
+        // 首次打开某项目自动弹导读向导(可"不再显示"全局关闭)
+        try {
+          const pid = a.project.id ?? a.project.name;
+          if (
+            !localStorage.getItem("codemap.tourNever") &&
+            !localStorage.getItem(`codemap.tourSeen.${pid}`)
+          ) {
+            set({ tourStep: 0 });
+          }
+        } catch {
+          /* 忽略读取失败 */
+        }
       }
     },
 
@@ -696,6 +719,33 @@ export const useAppStore = create<AppState>((set, get) => {
       pushHistory();
       set({ selectedId: id, mode: "callchain" });
       void openNodeCode(n);
+    },
+
+    startTour: () => get().setTourStep(0),
+
+    setTourStep: (step) => {
+      const s = get();
+      // 视图副作用不走 setFilters,避免把向导临时状态写进偏好
+      if (step === 1) set({ filters: { ...s.filters, skeletonOnly: true }, entryOpen: false });
+      else if (step === 2) set({ entryOpen: true });
+      else if (step === 3) set({ filters: { ...s.filters, skeletonOnly: false }, entryOpen: true });
+      set({ tourStep: step });
+    },
+
+    endTour: (opts) => {
+      const s = get();
+      set({
+        tourStep: -1,
+        entryOpen: false,
+        filters: { ...s.filters, skeletonOnly: false },
+      });
+      try {
+        const pid = s.analysis?.project.id ?? s.analysis?.project.name;
+        if (pid) localStorage.setItem(`codemap.tourSeen.${pid}`, "1");
+        if (opts?.never) localStorage.setItem("codemap.tourNever", "1");
+      } catch {
+        /* 忽略写入失败 */
+      }
     },
 
     annotateModules: async (force = false) => {

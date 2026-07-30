@@ -9,6 +9,7 @@ import Landing from "./components/Landing";
 import PathBar from "./components/PathBar";
 import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
+import TourGuide from "./components/TourGuide";
 import TreeSidebar from "./components/TreeSidebar";
 import WalkPanel from "./components/WalkPanel";
 import DataPanel from "./components/DataPanel";
@@ -240,6 +241,7 @@ export default function App() {
         </div>
       </div>
       <AiDrawer />
+      <TourGuide />
       <EntryDrawer />
       <HealthDrawer />
       <EdgeDrawer />

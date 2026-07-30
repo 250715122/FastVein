@@ -418,6 +418,77 @@ body {
   color: #a9c7e8;
   font-style: normal;
 }
+
+/* ---- 新项目导读向导 ---- */
+.tour-card {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  width: 340px;
+  background: #171c26;
+  border: 1px solid #2c3648;
+  border-radius: 10px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  /* 需盖过入口清单等抽屉(z-index 100),导读推进时抽屉会同时打开 */
+  z-index: 150;
+  font-size: 13px;
+}
+.tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 0;
+}
+.tour-title {
+  font-weight: 600;
+  color: #d6dae3;
+}
+.tour-dots i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #37415a;
+  margin-left: 5px;
+}
+.tour-dots i.on {
+  background: #5b8def;
+}
+.tour-body {
+  padding: 8px 14px;
+  color: #aab2c0;
+  line-height: 1.65;
+}
+.tour-body b {
+  color: #d6dae3;
+}
+.tour-dim {
+  color: #6b7280;
+}
+.tour-link {
+  background: none;
+  border: none;
+  color: #5b8def;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.tour-foot {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0 14px 12px;
+}
+.tour-spacer {
+  flex: 1;
+}
+.tour-foot .btn.primary,
+.tour-card .btn.primary {
+  background: #2b4a86;
+  border-color: #3d5fa5;
+  color: #dbe6ff;
+}
 .drill-badge {
   background: #232d48;
   color: #7ba4f4;

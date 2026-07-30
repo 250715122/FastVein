@@ -38,6 +38,7 @@ export default function TopBar() {
   const annotating = useAppStore((s) => s.annotating);
   const moduleNotes = useAppStore((s) => s.moduleNotes);
   const annotateModules = useAppStore((s) => s.annotateModules);
+  const startTour = useAppStore((s) => s.startTour);
   const hasNotes = Object.keys(moduleNotes).length > 0;
 
   // 命中按类型分组展示:类 / 函数 / 模块 / 包
@@ -198,6 +199,13 @@ export default function TopBar() {
           </ul>
         )}
       </div>
+      <button
+        className="btn"
+        onClick={startTour}
+        title="四步导读:概况 → 核心模块 → 入口 → 场景走读"
+      >
+        导读
+      </button>
       <button className="btn" onClick={toggleEntryPanel} title="静态识别的框架入口与 AI 推断入口">
         入口清单
       </button>
