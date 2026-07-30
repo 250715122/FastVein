@@ -247,6 +247,17 @@ def merge_ai_cache(old: dict | None, new: dict) -> dict:
             if len(parts) >= 2 and parts[1] in valid:
                 kept[k] = v
     new_ai["annotations"] = {**kept, **(new_ai.get("annotations") or {})}
+    # 模块概念标注:节点(含包/文件)仍存在的全部保留
+    if old_ai.get("module_notes"):
+        tree_ids: set[str] = set()
+
+        def collect(n: dict) -> None:
+            tree_ids.add(n["id"])
+            for c in n.get("children", []):
+                collect(c)
+
+        collect(new["tree"])
+        new_ai["module_notes"] = {k: v for k, v in old_ai["module_notes"].items() if k in tree_ids}
     return new
 
 

@@ -15,6 +15,7 @@ function Row({ node, depth, expanded, toggle }: RowProps) {
   const focusId = useAppStore((s) => s.focusId);
   const gotoNode = useAppStore((s) => s.gotoNode);
   const hideNoise = useAppStore((s) => s.filters.hideNoise);
+  const note = useAppStore((s) => s.moduleNotes[node.id]);
 
   const kids = hideNoise ? node.children.filter((c) => !isNoiseNode(c)) : node.children;
   const open = expanded.has(node.id);
@@ -28,7 +29,11 @@ function Row({ node, depth, expanded, toggle }: RowProps) {
 
   return (
     <>
-      <div className={cls} style={{ paddingLeft: depth * 14 + 6 }} title={node.id}>
+      <div
+        className={cls}
+        style={{ paddingLeft: depth * 14 + 6 }}
+        title={note ? `${node.id}\n${note.text}` : node.id}
+      >
         {kids.length > 0 ? (
           <button className="tree-caret" onClick={() => toggle(node.id)}>
             {open ? "▾" : "▸"}

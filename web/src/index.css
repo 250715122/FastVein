@@ -402,6 +402,22 @@ body {
   gap: 8px;
   align-items: center;
 }
+/* 模块业务概念标注(AI=斜体灰绿,用户改写=实体色);双击可改写 */
+.node-note {
+  color: #86b3a2;
+  font-size: 11px;
+  font-style: italic;
+  margin-top: 2px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.node-note.user {
+  color: #a9c7e8;
+  font-style: normal;
+}
 .drill-badge {
   background: #232d48;
   color: #7ba4f4;

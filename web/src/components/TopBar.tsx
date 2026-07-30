@@ -35,6 +35,10 @@ export default function TopBar() {
   const recentNodeIds = useAppStore((s) => s.recentNodeIds);
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  const annotating = useAppStore((s) => s.annotating);
+  const moduleNotes = useAppStore((s) => s.moduleNotes);
+  const annotateModules = useAppStore((s) => s.annotateModules);
+  const hasNotes = Object.keys(moduleNotes).length > 0;
 
   // 命中按类型分组展示:类 / 函数 / 模块 / 包
   const searchGroups = useMemo(() => {
@@ -130,7 +134,7 @@ export default function TopBar() {
                 <button
                   className={`crumb${n.id === focusId ? " current" : ""}`}
                   onClick={() => setFocusId(n.id)}
-                  title={n.name}
+                  title={moduleNotes[n.id] ? `${n.name} — ${moduleNotes[n.id].text}` : n.name}
                 >
                   {n.name}
                 </button>
@@ -202,6 +206,14 @@ export default function TopBar() {
       </button>
       <button className="btn ai" onClick={() => openOverview(false)}>
         AI 总览
+      </button>
+      <button
+        className="btn ai"
+        disabled={annotating}
+        onClick={() => void annotateModules(hasNotes)}
+        title="一次 LLM 调用为前两层模块生成一句话业务概念,双击节点副标题可人工改写"
+      >
+        {annotating ? "标注中…" : hasNotes ? "重新标注" : "标注概念"}
       </button>
       {selectedNode && (
         <>

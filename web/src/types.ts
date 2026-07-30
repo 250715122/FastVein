@@ -54,6 +54,12 @@ export interface AiState {
   annotations: Record<string, string>;
 }
 
+/** 模块业务概念标注:AI 批量生成或用户双击改写 */
+export interface ModuleNote {
+  text: string;
+  source: "ai" | "user";
+}
+
 /** 静态识别的框架入口 */
 export interface Entrypoint {
   kind: "http" | "main";

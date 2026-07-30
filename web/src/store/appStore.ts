@@ -6,6 +6,9 @@ import {
   fetchAnalysis,
   fetchCoreness,
   fetchFile,
+  fetchModuleNotes,
+  generateModuleNotes,
+  saveModuleNote,
   fetchHealthReport,
   fetchProjects,
   fetchStaleness,
@@ -26,6 +29,7 @@ import type {
   FileContent,
   GraphFilters,
   HealthReport,
+  ModuleNote,
   ProjectMeta,
   Staleness,
   TreeNode,
@@ -123,6 +127,10 @@ interface AppState {
   /** 核心度报告(分析加载后异步获取,失败不阻塞) */
   coreness: CorenessReport | null;
 
+  /** 模块业务概念标注(AI 批量生成 + 用户改写,零成本默认只读缓存) */
+  moduleNotes: Record<string, ModuleNote>;
+  annotating: boolean;
+
   /** 结构树侧栏是否展开 */
   sidebarOpen: boolean;
   /** 图上节点右键菜单(null=关闭) */
@@ -195,6 +203,11 @@ interface AppState {
   setWalkStep: (i: number) => void;
   /** 走读步骤联动:图选中 callee 并脉冲,代码跳到 caller 的调用行 */
   walkJump: (calleeId: string, callerPath: string | null, line: number | null) => void;
+
+  /** 一次 LLM 调用批量标注模块业务概念(结果缓存,重复点击直接返回) */
+  annotateModules: (force?: boolean) => Promise<void>;
+  /** 人工改写单条标注(空文本=删除) */
+  editModuleNote: (nodeId: string, text: string) => Promise<void>;
 
   openOverview: (force: boolean) => void;
   openExplain: (
@@ -275,6 +288,8 @@ export const useAppStore = create<AppState>((set, get) => {
     healthLoading: false,
     healthError: null,
     coreness: null,
+    moduleNotes: {},
+    annotating: false,
 
     sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
@@ -334,12 +349,15 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setAnalysis: (a) => {
-      set({ analysis: a, idx: a ? indexTree(a.tree) : null, coreness: null });
+      set({ analysis: a, idx: a ? indexTree(a.tree) : null, coreness: null, moduleNotes: {} });
       void get().refreshStaleness();
       if (a) {
         fetchCoreness()
           .then((c) => set({ coreness: c }))
           .catch(() => set({ coreness: null }));
+        fetchModuleNotes()
+          .then((n) => set({ moduleNotes: n }))
+          .catch(() => set({ moduleNotes: {} }));
       }
     },
 
@@ -678,6 +696,27 @@ export const useAppStore = create<AppState>((set, get) => {
       pushHistory();
       set({ selectedId: id, mode: "callchain" });
       void openNodeCode(n);
+    },
+
+    annotateModules: async (force = false) => {
+      set({ annotating: true });
+      try {
+        const notes = await generateModuleNotes(force);
+        set({ moduleNotes: notes });
+      } catch (e) {
+        set({ error: e instanceof Error ? e.message : String(e) });
+      } finally {
+        set({ annotating: false });
+      }
+    },
+
+    editModuleNote: async (nodeId, text) => {
+      try {
+        const notes = await saveModuleNote(nodeId, text);
+        set({ moduleNotes: notes });
+      } catch (e) {
+        set({ error: e instanceof Error ? e.message : String(e) });
+      }
     },
 
     openOverview: (force) => {

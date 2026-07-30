@@ -16,6 +16,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import type { AggEdge } from "../model";
 import { kindIcon, kindLabel, VIA_LABELS } from "../model";
+import { useAppStore } from "../store/appStore";
 import type { CorenessReport, EdgeType, TreeNode } from "../types";
 import { layoutLevel, type LevelLayout } from "./layout";
 
@@ -55,7 +56,14 @@ const COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"
 
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const n = data.tree;
+  const note = useAppStore((s) => s.moduleNotes[n.id]);
+  const editModuleNote = useAppStore((s) => s.editModuleNote);
   const drillable = n.children.length > 0;
+  const editNote = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = window.prompt("业务概念标注(留空删除):", note?.text ?? "");
+    if (next !== null) void editModuleNote(n.id, next);
+  };
   const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
   const tierCls = data.coreTier ? ` core-${data.coreTier}` : "";
   const isData = n.role === "data";
@@ -69,6 +77,15 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
         <span className={`node-icon kind-${n.kind}`}>{isData ? "◈" : kindIcon(n.kind)}</span>
         <span className="node-name">{n.name}</span>
       </div>
+      {note && (
+        <div
+          className={`node-note${note.source === "user" ? " user" : ""}`}
+          title="双击修改标注"
+          onDoubleClick={editNote}
+        >
+          {note.text}
+        </div>
+      )}
       <div className="node-sub">
         {kindLabel(n.kind)}
         {n.start_line != null && n.end_line != null && ` · ${n.end_line - n.start_line + 1} 行`}

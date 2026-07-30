@@ -168,6 +168,39 @@ export async function aiOverview(force = false): Promise<{
   return res.json();
 }
 
+export async function fetchModuleNotes(): Promise<Record<string, import("./types").ModuleNote>> {
+  const res = await fetch("/api/ai/annotations");
+  if (!res.ok) return {};
+  const body = (await res.json()) as { annotations: Record<string, import("./types").ModuleNote> };
+  return body.annotations ?? {};
+}
+
+export async function generateModuleNotes(
+  force = false,
+): Promise<Record<string, import("./types").ModuleNote>> {
+  const res = await fetch(`/api/ai/annotations?force=${force}`, { method: "POST" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    throw new Error(body?.detail ?? `标注失败: ${res.status}`);
+  }
+  const body = (await res.json()) as { annotations: Record<string, import("./types").ModuleNote> };
+  return body.annotations ?? {};
+}
+
+export async function saveModuleNote(
+  nodeId: string,
+  text: string,
+): Promise<Record<string, import("./types").ModuleNote>> {
+  const res = await fetch("/api/ai/annotations", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ node_id: nodeId, text }),
+  });
+  if (!res.ok) throw new Error("保存标注失败");
+  const body = (await res.json()) as { annotations: Record<string, import("./types").ModuleNote> };
+  return body.annotations ?? {};
+}
+
 export async function aiExplain(payload: {
   path?: string;
   start_line?: number;

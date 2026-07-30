@@ -41,6 +41,63 @@ def ai_overview(force: bool = False):
     return {**result, "cached": False}
 
 
+class NoteRequest(BaseModel):
+    node_id: str
+    text: str = ""
+
+
+@router.get("/annotations")
+def get_annotations():
+    """读取模块业务概念标注缓存(零成本,不触发 LLM)。"""
+    data = load_current()
+    if data is None:
+        raise HTTPException(404, "尚未分析任何项目")
+    notes = (data.get("ai") or {}).get("module_notes") or {}
+    return {"annotations": notes}
+
+
+@router.post("/annotations")
+def generate_annotations(force: bool = False):
+    """一次 LLM 调用批量标注前两层模块;用户改写的条目永不覆盖。"""
+    data = load_current()
+    if data is None:
+        raise HTTPException(404, "尚未分析任何项目")
+    aif = data.setdefault("ai", {"overview_md": None, "entries": [], "annotations": {}})
+    notes: dict = aif.setdefault("module_notes", {})
+    has_ai = any(v.get("source") == "ai" for v in notes.values())
+    if has_ai and not force:
+        return {"annotations": notes, "cached": True}
+    try:
+        generated = ai_mod.annotate_modules(data)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"LLM 调用失败: {e}") from e
+    for nid, text in generated.items():
+        if notes.get(nid, {}).get("source") == "user":
+            continue
+        notes[nid] = {"text": text, "source": "ai"}
+    pid = data["project"].get("id") or store.get_current_id()
+    save_current(data, pid)
+    return {"annotations": notes, "cached": False}
+
+
+@router.put("/annotations")
+def edit_annotation(req: NoteRequest):
+    """人工改写单条标注(text 为空则删除,恢复无标注状态)。"""
+    data = load_current()
+    if data is None:
+        raise HTTPException(404, "尚未分析任何项目")
+    aif = data.setdefault("ai", {"overview_md": None, "entries": [], "annotations": {}})
+    notes: dict = aif.setdefault("module_notes", {})
+    text = req.text.strip()[:60]
+    if text:
+        notes[req.node_id] = {"text": text, "source": "user"}
+    else:
+        notes.pop(req.node_id, None)
+    pid = data["project"].get("id") or store.get_current_id()
+    save_current(data, pid)
+    return {"annotations": notes}
+
+
 def _node_lookup(data: dict, node_id: str) -> dict | None:
     def walk(n: dict):
         if n["id"] == node_id:
