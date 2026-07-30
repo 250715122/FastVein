@@ -161,6 +161,7 @@ export interface GraphFilters {
   egoOnly: boolean; // 只显示与选中节点相关的边
   hideHeuristic: boolean; // 隐藏启发式边
   skeletonOnly: boolean; // 只看骨架:仅保留当前层核心度靠前的节点
+  showFramework: boolean; // 显示框架隐形边(DI/异步任务/事件/MQ)
   callDepth: number; // 调用链深度
   chainDirection: ChainDirection; // 调用链方向
 }

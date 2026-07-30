@@ -210,6 +210,9 @@ export default function App() {
             <span>
               <i className="line heuristic" /> 启发式
             </span>
+            <span title="依赖注入/异步任务/事件/消息队列">
+              <i className="line framework" /> 框架边
+            </span>
             <span className="hint">
               {mode === "callchain" ? "单击看代码" : "单击看代码 · 双击下钻 · Shift+单击查路径"}
             </span>

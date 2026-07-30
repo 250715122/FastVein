@@ -174,6 +174,17 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
         />
         隐藏启发式边
       </label>
+      <label
+        className="filter-item"
+        title="依赖注入/Celery任务/事件信号/消息队列等框架背后的隐形调用关系"
+      >
+        <input
+          type="checkbox"
+          checked={filters.showFramework}
+          onChange={(e) => set({ showFramework: e.target.checked })}
+        />
+        框架边
+      </label>
 
       <div className="export-actions">
         <button

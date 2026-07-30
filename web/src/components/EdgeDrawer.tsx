@@ -1,6 +1,14 @@
+import { VIA_LABELS } from "../model";
 import { useAppStore } from "../store/appStore";
 
 const TYPE_LABEL: Record<string, string> = { call: "调用", import: "导入", inherit: "继承" };
+
+const VIA_DESC: Record<string, string> = {
+  di: "经依赖注入(运行时由框架装配,源码中无直接调用)",
+  task: "经异步任务队列(如 Celery,调用点与执行点解耦)",
+  event: "经事件/信号(发布-订阅,发送方不直接引用处理函数)",
+  mq: "经消息队列 topic(跨服务/跨进程投递)",
+};
 
 /** 点击聚合边后的构成明细:列出叶子级边,可跳到调用发生的具体行。 */
 export default function EdgeDrawer() {
@@ -39,6 +47,7 @@ export default function EdgeDrawer() {
           对源码级关系构成
           {edge.confidence === "heuristic" && "(含启发式推断)"}
         </p>
+        {edge.via && <p className="edge-via">框架边:{VIA_DESC[edge.via] ?? edge.via}</p>}
         <ul className="edge-leaf-list">
           {edge.leaves.map((l, i) => {
             const srcFile = fileOf(l.source);
@@ -53,7 +62,14 @@ export default function EdgeDrawer() {
                     {nameOf(l.target)}
                   </button>
                   {l.weight > 1 && <span className="leaf-weight">× {l.weight}</span>}
-                  {l.confidence === "heuristic" && <span className="leaf-heur">启发式</span>}
+                  {l.via && (
+                    <span className="leaf-via" title={VIA_DESC[l.via] ?? l.via}>
+                      {VIA_LABELS[l.via] ?? l.via}
+                    </span>
+                  )}
+                  {!l.via && l.confidence === "heuristic" && (
+                    <span className="leaf-heur">启发式</span>
+                  )}
                 </div>
                 {srcFile && !!l.lines?.length && (
                   <div className="leaf-lines">

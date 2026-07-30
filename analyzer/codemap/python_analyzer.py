@@ -231,6 +231,9 @@ class PythonAnalyzer:
         self.entrypoints: list[dict] = []
         # 符号表启发式未能解析的调用点:(模块, 源节点id, 行, 列)
         self.unresolved_calls: list[tuple[_ModuleInfo, str, int, int]] = []
+        # 框架隐形边注册表(schema v4 via 标注)
+        self.celery_tasks: dict[str, str] = {}  # 任务函数名 -> 节点 id
+        self.signal_handlers: dict[str, set[str]] = {}  # 信号名 -> {handler 节点 id}
 
     # ---------- 入口 ----------
 
@@ -268,6 +271,13 @@ class PythonAnalyzer:
         for info in self.modules.values():  # 第三遍:Django urls.py 入口(需要 import 绑定)
             if info.tree is not None and info.rel.endswith("urls.py"):
                 self._collect_django_urls(info)
+        rep("解析框架隐形边…", 80)
+        for info in self.modules.values():  # 框架边 a:注册 Celery 任务与 signal handler
+            if info.tree is not None:
+                self._register_framework_defs(info)
+        for info in self.modules.values():  # 框架边 b:delay/Depends/send 连边
+            if info.tree is not None:
+                self._resolve_framework_calls(info)
         if self.deep:
             rep("jedi 深度类型推断…", 85)
             self._jedi_pass()  # 第四遍:jedi 类型推断兜底(可选)
@@ -681,6 +691,124 @@ class PythonAnalyzer:
         for source, line, col in v.unresolved:
             self.unresolved_calls.append((info, source, line, col))
 
+    # ---------- 框架隐形边(Celery / FastAPI Depends / signal) ----------
+
+    _TASK_DECORATORS = frozenset({"task", "shared_task"})
+
+    def _resolve_symbol_ref(self, info: _ModuleInfo, expr: ast.expr) -> str | None:
+        """把 Name / module.attr 引用解析为项目内节点 id,解析不了返回 None。"""
+        if isinstance(expr, ast.Name):
+            b = info.bindings.get(expr.id)
+            if b and b[0] == "symbol":
+                return b[1]
+            return info.symbols.get(expr.id)
+        if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+            b = info.bindings.get(expr.value.id)
+            if b and b[0] == "module":
+                mod = self.by_dotted.get(b[1])
+                if mod:
+                    return mod.symbols.get(expr.attr)
+        return None
+
+    @staticmethod
+    def _signal_key(expr: ast.expr) -> str | None:
+        """信号对象的配对键:取表达式最后一段名字(post_save.connect / post_save.send)。"""
+        if isinstance(expr, ast.Name):
+            return expr.id
+        if isinstance(expr, ast.Attribute):
+            return expr.attr
+        return None
+
+    def _register_framework_defs(self, info: _ModuleInfo) -> None:
+        """注册 Celery 任务(@task/@shared_task)与 signal handler(connect/@receiver)。"""
+        for stmt in ast.walk(info.tree):
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in stmt.decorator_list:
+                    t = dec.func if isinstance(dec, ast.Call) else dec
+                    name = t.attr if isinstance(t, ast.Attribute) else getattr(t, "id", "")
+                    if name in self._TASK_DECORATORS:
+                        nid = info.symbols.get(stmt.name)
+                        if nid:
+                            self.celery_tasks.setdefault(stmt.name, nid)
+                    elif name == "receiver" and isinstance(dec, ast.Call) and dec.args:
+                        # Django @receiver(post_save) 装饰的 handler
+                        key = self._signal_key(dec.args[0])
+                        nid = info.symbols.get(stmt.name)
+                        if key and nid:
+                            self.signal_handlers.setdefault(key, set()).add(nid)
+            elif isinstance(stmt, ast.Call):
+                f = stmt.func
+                if isinstance(f, ast.Attribute) and f.attr == "connect" and stmt.args:
+                    hid = self._resolve_symbol_ref(info, stmt.args[0])
+                    key = self._signal_key(f.value)
+                    if hid and key:
+                        self.signal_handlers.setdefault(key, set()).add(hid)
+
+    def _resolve_framework_calls(self, info: _ModuleInfo) -> None:
+        """连框架隐形边:xx.delay/apply_async -> Celery 任务;Depends(fn) -> fn;
+        sig.send -> 已注册的 handler。均为 heuristic + via 标注。"""
+        analyzer = self
+
+        class Visitor(ast.NodeVisitor):
+            def __init__(self) -> None:
+                self.scope: list[str] = []
+                self.func_stack: list[str] = []
+
+            def _visit_func(self, node) -> None:
+                fid = f"{info.rel}::{'.'.join([*self.scope, node.name])}"
+                # FastAPI 风格:参数默认值 Depends(fn) -> di 边
+                defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d]
+                for default in defaults:
+                    if not isinstance(default, ast.Call):
+                        continue
+                    fn = default.func
+                    fname = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+                    if fname == "Depends" and default.args:
+                        dep = analyzer._resolve_symbol_ref(info, default.args[0])
+                        if dep:
+                            analyzer._add_edge(
+                                fid, dep, "call", "heuristic", line=default.lineno, via="di"
+                            )
+                self.scope.append(node.name)
+                self.func_stack.append(fid)
+                self.generic_visit(node)
+                self.func_stack.pop()
+                self.scope.pop()
+
+            visit_FunctionDef = _visit_func
+            visit_AsyncFunctionDef = _visit_func
+
+            def visit_ClassDef(self, node: ast.ClassDef) -> None:
+                self.scope.append(node.name)
+                self.generic_visit(node)
+                self.scope.pop()
+
+            def visit_Call(self, node: ast.Call) -> None:
+                source = self.func_stack[-1] if self.func_stack else info.rel
+                f = node.func
+                if isinstance(f, ast.Attribute):
+                    base = f.value
+                    if f.attr in ("delay", "apply_async"):
+                        tname = (
+                            base.attr
+                            if isinstance(base, ast.Attribute)
+                            else getattr(base, "id", "")
+                        )
+                        tid = analyzer.celery_tasks.get(tname)
+                        if tid:
+                            analyzer._add_edge(
+                                source, tid, "call", "heuristic", line=node.lineno, via="task"
+                            )
+                    elif f.attr in ("send", "send_robust"):
+                        key = analyzer._signal_key(base)
+                        for hid in analyzer.signal_handlers.get(key or "", ()):
+                            analyzer._add_edge(
+                                source, hid, "call", "heuristic", line=node.lineno, via="event"
+                            )
+                self.generic_visit(node)
+
+        Visitor().visit(info.tree)
+
     # ---------- 第四遍:jedi 类型推断兜底 ----------
 
     def _jedi_pass(self) -> None:
@@ -745,6 +873,7 @@ class PythonAnalyzer:
         type_: str,
         confidence: str = "certain",
         line: int | None = None,
+        via: str | None = None,
     ) -> None:
         if source == target:
             return
@@ -760,6 +889,7 @@ class PythonAnalyzer:
                 target=target,
                 type=type_,
                 confidence=confidence,
+                via=via,
             )
         self.edges[key].add_line(line)
 

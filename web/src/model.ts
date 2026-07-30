@@ -49,7 +49,16 @@ export interface AggEdge {
   leaves: RawEdge[];
   /** 数据视图专用:该边对数据对象是"创建"还是"读取" */
   dataRel?: "create" | "read";
+  /** 框架隐形边标注(所有叶子边同 via 时才向上传播) */
+  via?: string;
 }
+
+export const VIA_LABELS: Record<string, string> = {
+  di: "依赖注入",
+  task: "异步任务",
+  event: "事件/信号",
+  mq: "消息队列",
+};
 
 const NOISE_RE =
   /(^|\/)(test|tests|testing|docs?|doc|examples?|sample|samples|benchmark|benchmarks|__tests__)(\/|$)/i;
@@ -65,6 +74,7 @@ export function filterEdgeTypes(edges: RawEdge[], f: GraphFilters): RawEdge[] {
     if (e.type === "import" && !f.showImport) return false;
     if (e.type === "inherit" && !f.showInherit) return false;
     if (f.hideHeuristic && e.confidence === "heuristic") return false;
+    if (!f.showFramework && e.via) return false;
     return true;
   });
 }
@@ -107,6 +117,7 @@ export function aggregateEdges(
     if (cur) {
       cur.weight += e.weight;
       if (e.confidence === "certain") cur.confidence = "certain";
+      if (cur.via !== (e.via ?? undefined)) cur.via = undefined; // 混合来源不标 via
       cur.leaves.push(e);
     } else {
       agg.set(key, {
@@ -115,6 +126,7 @@ export function aggregateEdges(
         type: e.type,
         weight: e.weight,
         confidence: e.confidence,
+        via: e.via ?? undefined,
         leaves: [e],
       });
     }
@@ -185,6 +197,7 @@ export function buildCallChain(
     if (cur) {
       cur.weight += e.weight;
       if (e.confidence === "certain") cur.confidence = "certain";
+      if (cur.via !== (e.via ?? undefined)) cur.via = undefined;
       cur.leaves.push(e);
     } else {
       agg.set(key, {
@@ -193,6 +206,7 @@ export function buildCallChain(
         type: "call",
         weight: e.weight,
         confidence: e.confidence,
+        via: e.via ?? undefined,
         leaves: [e],
       });
     }
@@ -618,12 +632,13 @@ export const DEFAULT_FILTERS: GraphFilters = {
   egoOnly: false,
   hideHeuristic: false,
   skeletonOnly: false,
+  showFramework: true,
   callDepth: 2,
   chainDirection: "out",
 };
 
-// 过滤器 <-> URL hash 的紧凑编码:7 位开关 + 深度 + 方向,如 "1101100-2-out"
-// (兼容旧 6 位格式:第 7 位缺省为 0)
+// 过滤器 <-> URL hash 的紧凑编码:8 位开关 + 深度 + 方向,如 "11011001-2-out"
+// (兼容旧 6/7 位格式:缺省位取默认值)
 const FILTER_BOOL_KEYS = [
   "hideNoise",
   "showCall",
@@ -632,6 +647,7 @@ const FILTER_BOOL_KEYS = [
   "egoOnly",
   "hideHeuristic",
   "skeletonOnly",
+  "showFramework",
 ] as const;
 
 /** 与默认值一致时返回 null(URL 里省略该参数) */
@@ -643,7 +659,7 @@ export function encodeFilters(f: GraphFilters): string | null {
 }
 
 export function decodeFilters(s: string): GraphFilters | null {
-  const m = /^([01]{6,7})-(\d)-(out|in|both)$/.exec(s);
+  const m = /^([01]{6,8})-(\d)-(out|in|both)$/.exec(s);
   if (!m) return null;
   const f = { ...DEFAULT_FILTERS };
   FILTER_BOOL_KEYS.forEach((k, i) => {

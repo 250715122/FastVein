@@ -63,6 +63,7 @@ public class Main {
         int weight = 1;
         List<Integer> lines;  // 调用点行号(去重升序,上限 MAX_EDGE_LINES),无则不输出
         String via;           // v4: 框架隐形边标注 di|task|event|mq
+        String confidence;    // 框架边为 heuristic,普通边不输出(默认 certain)
         EdgeDto(String s, String t, String ty) { source = s; target = t; type = ty; }
     }
 
@@ -85,6 +86,7 @@ public class Main {
     Path root;
     final Map<String, CompilationUnit> units = new LinkedHashMap<>();     // rel -> CU
     final Map<String, String> typeToClassId = new HashMap<>();            // 全限定类型名 -> 类节点 id
+    final Map<String, String> simpleToClassId = new HashMap<>();          // 简单类名 -> 类节点 id(DI 解析用)
     final Map<String, String> typeToModule = new HashMap<>();             // 全限定类型名 -> 文件 rel
     final Map<String, String> methodSigToId = new HashMap<>();            // 全限定方法签名 -> 函数节点 id
     final Map<String, EdgeDto> edges = new LinkedHashMap<>();
@@ -220,6 +222,7 @@ public class Main {
 
         resolveImports();
         resolveInheritsAndCalls();
+        resolveFrameworkEdges();
 
         // 增量:未变文件贡献的 call/inherit 边直接复用(两端节点仍存在才保留,清理悬空边)
         if (dirtyFiles != null && old != null && old.has("edges")) {
@@ -235,6 +238,9 @@ public class Main {
                 if (!edges.containsKey(key)) {
                     EdgeDto dto = new EdgeDto(src, tgt, type);
                     dto.weight = edge.get("weight").getAsInt();
+                    if (edge.has("via") && !edge.get("via").isJsonNull()) dto.via = edge.get("via").getAsString();
+                    if (edge.has("confidence") && !edge.get("confidence").isJsonNull())
+                        dto.confidence = edge.get("confidence").getAsString();
                     if (edge.has("lines") && edge.get("lines").isJsonArray()) {
                         dto.lines = new ArrayList<>();
                         for (JsonElement ln : edge.getAsJsonArray("lines")) dto.lines.add(ln.getAsInt());
@@ -440,6 +446,7 @@ public class Main {
 
         String fqn = pkg.isEmpty() ? qual : pkg + "." + qual;
         typeToClassId.put(fqn, id);
+        simpleToClassId.putIfAbsent(simple, id);
         typeToModule.put(fqn, relPath);
         // 内部类的二进制名(Outer$Inner)也登记,提升解析命中率
         typeToClassId.putIfAbsent(fqn.replace('.', '$'), id);
@@ -616,6 +623,148 @@ public class Main {
                         if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call", line);
                     }
                 } catch (Throwable ignored) { }
+            });
+        }
+    }
+
+    // ---------- 框架隐形边(Spring DI / 事件 / MQ,纯语法,heuristic + via 标注) ----------
+
+    static final Set<String> DI_FIELD_ANN = Set.of("Autowired", "Inject", "Resource");
+    static final Set<String> COMPONENT_ANN = Set.of(
+            "Component", "Service", "Controller", "RestController", "Repository", "Configuration");
+    static final Set<String> MQ_LISTENER_ANN = Set.of("KafkaListener", "RabbitListener", "JmsListener");
+
+    /** 去掉泛型与包名的简单类型名:java.util.List<Foo> -> List */
+    static String simpleTypeName(String t) {
+        int lt = t.indexOf('<');
+        if (lt >= 0) t = t.substring(0, lt);
+        int dot = t.lastIndexOf('.');
+        return (dot >= 0 ? t.substring(dot + 1) : t).trim();
+    }
+
+    /** 注解里的字符串值(value/topics/queues/destination,含数组),MQ topic 配对用 */
+    static List<String> annotationStrings(AnnotationExpr a) {
+        List<Expression> values = new ArrayList<>();
+        if (a instanceof SingleMemberAnnotationExpr sm) values.add(sm.getMemberValue());
+        else if (a instanceof NormalAnnotationExpr na) {
+            for (var pair : na.getPairs()) {
+                String n = pair.getNameAsString();
+                if (n.equals("value") || n.equals("topics") || n.equals("queues") || n.equals("destination"))
+                    values.add(pair.getValue());
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (Expression v : values) {
+            if (v instanceof ArrayInitializerExpr arr) {
+                for (Expression e : arr.getValues())
+                    if (e instanceof StringLiteralExpr s) out.add(s.getValue());
+            } else if (v instanceof StringLiteralExpr s) out.add(s.getValue());
+        }
+        return out;
+    }
+
+    /** 方法声明自身的节点 id(与 collectCallable 的 id 规则一致) */
+    String methodIdOf(String relPath, MethodDeclaration md) {
+        Optional<TypeDeclaration> owner = md.findAncestor(TypeDeclaration.class);
+        if (owner.isEmpty()) return null;
+        String classId = classIdOf(relPath, owner.get());
+        if (classId == null) return null;
+        String qual = classId.substring(classId.indexOf("::") + 2);
+        String id = relPath + "::" + qual + "." + md.getSignature().asString();
+        return allNodeIds.contains(id) ? id : null;
+    }
+
+    void addFrameworkEdge(String source, String target, Integer line, String via) {
+        if (source == null || target == null || source.equals(target)) return;
+        String key = source + "|" + target + "|call";
+        EdgeDto ex = edges.get(key);
+        if (ex == null) {
+            edges.put(key, ex = new EdgeDto(source, target, "call"));
+            ex.confidence = "heuristic";
+            ex.via = via;
+        } else {
+            ex.weight++;
+            if (ex.via == null && "heuristic".equals(ex.confidence)) ex.via = via;
+        }
+        if (line != null && (ex.lines == null || ex.lines.size() < MAX_EDGE_LINES)) {
+            if (ex.lines == null) ex.lines = new ArrayList<>();
+            if (!ex.lines.contains(line)) { ex.lines.add(line); Collections.sort(ex.lines); }
+        }
+    }
+
+    void resolveFrameworkEdges() {
+        // 注册:@EventListener(事件类型简单名 -> 方法)与 MQ 监听(topic -> 方法)
+        Map<String, List<String>> eventListeners = new HashMap<>();
+        Map<String, List<String>> mqListeners = new HashMap<>();
+        for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
+            String relPath = e.getKey();
+            e.getValue().findAll(MethodDeclaration.class).forEach(md -> {
+                String mid = methodIdOf(relPath, md);
+                if (mid == null) return;
+                if (md.getAnnotationByName("EventListener").isPresent() && !md.getParameters().isEmpty()) {
+                    String evt = simpleTypeName(md.getParameter(0).getTypeAsString());
+                    eventListeners.computeIfAbsent(evt, k -> new ArrayList<>()).add(mid);
+                }
+                for (String ann : MQ_LISTENER_ANN) {
+                    md.getAnnotationByName(ann).ifPresent(a -> {
+                        for (String topic : annotationStrings(a))
+                            mqListeners.computeIfAbsent(topic, k -> new ArrayList<>()).add(mid);
+                    });
+                }
+            });
+        }
+
+        for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
+            String relPath = e.getKey();
+            CompilationUnit cu = e.getValue();
+
+            // DI:@Autowired/@Inject/@Resource 字段 -> 字段类型对应的项目内类
+            cu.findAll(FieldDeclaration.class).forEach(fd -> {
+                boolean di = fd.getAnnotations().stream()
+                        .anyMatch(a -> DI_FIELD_ANN.contains(a.getNameAsString()));
+                if (!di) return;
+                String beanId = simpleToClassId.get(simpleTypeName(fd.getElementType().asString()));
+                if (beanId == null) return;
+                Optional<TypeDeclaration> owner = fd.findAncestor(TypeDeclaration.class);
+                if (owner.isEmpty()) return;
+                String src = classIdOf(relPath, owner.get());
+                Integer line = fd.getBegin().map(p -> p.line).orElse(null);
+                addFrameworkEdge(src, beanId, line, "di");
+            });
+
+            // DI:@Component 系注解类的构造注入
+            cu.findAll(ConstructorDeclaration.class).forEach(cd -> {
+                Optional<TypeDeclaration> owner = cd.findAncestor(TypeDeclaration.class);
+                if (owner.isEmpty()) return;
+                TypeDeclaration<?> ownerTd = owner.get();
+                boolean component = ownerTd.getAnnotations().stream()
+                        .anyMatch(a -> COMPONENT_ANN.contains(a.getNameAsString()));
+                if (!component) return;
+                String src = classIdOf(relPath, ownerTd);
+                for (var p : cd.getParameters()) {
+                    String beanId = simpleToClassId.get(simpleTypeName(p.getTypeAsString()));
+                    Integer line = p.getBegin().map(pos -> pos.line).orElse(null);
+                    addFrameworkEdge(src, beanId, line, "di");
+                }
+            });
+
+            // 事件:publishEvent(new XxxEvent(...)) -> @EventListener(XxxEvent)
+            // MQ:send/convertAndSend("topic", ...) -> @KafkaListener(topics="topic") 等
+            cu.findAll(MethodCallExpr.class).forEach(call -> {
+                String n = call.getNameAsString();
+                Integer line = call.getBegin().map(p -> p.line).orElse(null);
+                if (n.equals("publishEvent") && !call.getArguments().isEmpty()
+                        && call.getArgument(0) instanceof ObjectCreationExpr oc) {
+                    String src = enclosingId(relPath, call);
+                    for (String lid : eventListeners.getOrDefault(oc.getType().getNameAsString(), List.of()))
+                        addFrameworkEdge(src, lid, line, "event");
+                } else if ((n.equals("send") || n.equals("convertAndSend"))
+                        && !call.getArguments().isEmpty()
+                        && call.getArgument(0) instanceof StringLiteralExpr topic) {
+                    String src = enclosingId(relPath, call);
+                    for (String lid : mqListeners.getOrDefault(topic.getValue(), List.of()))
+                        addFrameworkEdge(src, lid, line, "mq");
+                }
             });
         }
     }

@@ -15,7 +15,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { AggEdge } from "../model";
-import { kindIcon, kindLabel } from "../model";
+import { kindIcon, kindLabel, VIA_LABELS } from "../model";
 import type { CorenessReport, EdgeType, TreeNode } from "../types";
 import { layoutLevel, type LevelLayout } from "./layout";
 
@@ -290,10 +290,23 @@ function InnerGraph(props: GraphPanelProps) {
     () =>
       levelEdges.map((e, i) => {
         const st = EDGE_STYLE[e.type];
-        // 数据视图:创建 = 绿色实线,读取 = 灰蓝虚线
+        // 数据视图:创建 = 绿色实线,读取 = 灰蓝虚线;框架隐形边 = 橙色点线
         const stroke =
-          e.dataRel === "create" ? "#7bc47f" : e.dataRel === "read" ? "#8a9db8" : st.stroke;
-        const dash = e.dataRel === "read" ? "6 4" : e.dataRel === "create" ? undefined : st.dash;
+          e.dataRel === "create"
+            ? "#7bc47f"
+            : e.dataRel === "read"
+              ? "#8a9db8"
+              : e.via
+                ? "#e5a37b"
+                : st.stroke;
+        const dash =
+          e.dataRel === "read"
+            ? "6 4"
+            : e.dataRel === "create"
+              ? undefined
+              : e.via
+                ? "2 4"
+                : st.dash;
         return {
           id: `e${i}`,
           source: e.source,
@@ -307,15 +320,19 @@ function InnerGraph(props: GraphPanelProps) {
                 : undefined,
           style: {
             stroke,
-            strokeDasharray: e.confidence === "heuristic" && !e.dataRel ? "2 3" : dash,
+            strokeDasharray: e.confidence === "heuristic" && !e.dataRel && !e.via ? "2 3" : dash,
             strokeWidth: Math.min(1 + Math.log2(e.weight + 1), 2.5),
-            opacity: e.confidence === "heuristic" && !e.dataRel ? 0.65 : 1,
+            opacity: e.confidence === "heuristic" && !e.dataRel && !e.via ? 0.65 : 1,
           },
           labelStyle: { fill: "#9aa1af", fontSize: 10 },
           labelBgStyle: { fill: "#151821", fillOpacity: 0.85 },
           markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 },
           animated: false,
-          title: e.confidence === "heuristic" ? "启发式边(置信度较低)" : undefined,
+          title: e.via
+            ? `框架边:${VIA_LABELS[e.via] ?? e.via}`
+            : e.confidence === "heuristic"
+              ? "启发式边(置信度较低)"
+              : undefined,
         };
       }),
     [levelEdges, dense],
