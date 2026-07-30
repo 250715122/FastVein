@@ -21,6 +21,8 @@ export interface RawEdge {
   type: EdgeType;
   weight: number;
   confidence?: EdgeConfidence;
+  /** 调用点行号(source 所在文件内,schema v3 起,call 边才有) */
+  lines?: number[] | null;
 }
 
 export interface PositionEntry {
@@ -119,7 +121,7 @@ export interface Staleness {
   added_count?: number;
 }
 
-export type ViewMode = "structure" | "callchain";
+export type ViewMode = "structure" | "callchain" | "path";
 
 /** 调用链方向:out=它调用谁(下游), in=谁调用它(上游), both=双向 */
 export type ChainDirection = "out" | "in" | "both";

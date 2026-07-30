@@ -10,7 +10,14 @@ import {
   fetchStaleness,
   requestAnalyze,
 } from "../api";
-import { DEFAULT_FILTERS, fileOfNode, findNodeAtLine, indexTree, type TreeIndex } from "../model";
+import {
+  DEFAULT_FILTERS,
+  fileOfNode,
+  findNodeAtLine,
+  indexTree,
+  type AggEdge,
+  type TreeIndex,
+} from "../model";
 import type {
   Analysis,
   FileContent,
@@ -48,6 +55,16 @@ interface ViewSnapshot {
   selectedId: string | null;
 }
 
+/** 图上节点右键菜单的锚点 */
+export interface CtxMenuState {
+  nodeId: string;
+  x: number;
+  y: number;
+}
+
+const MAX_RECENT_FILES = 8;
+const MAX_RECENT_NODES = 20;
+
 interface AppState {
   analysis: Analysis | null;
   idx: TreeIndex | null;
@@ -80,6 +97,20 @@ interface AppState {
   healthLoading: boolean;
   healthError: string | null;
 
+  /** 结构树侧栏是否展开 */
+  sidebarOpen: boolean;
+  /** 图上节点右键菜单(null=关闭) */
+  ctxMenu: CtxMenuState | null;
+  /** 点击聚合边后展示的明细(null=关闭) */
+  edgeDetail: AggEdge | null;
+  /** 最近打开的文件路径(新的在前) */
+  recentFiles: string[];
+  /** 最近访问过的节点 id(搜索加权用,新的在前) */
+  recentNodeIds: string[];
+  /** 路径查询的起点/终点节点 id */
+  pathFrom: string | null;
+  pathTo: string | null;
+
   // --- actions ---
   init: () => Promise<void>;
   setAnalysis: (a: Analysis | null) => void;
@@ -109,6 +140,22 @@ interface AppState {
   gotoNodeId: (id: string) => void;
   chainFromNodeId: (id: string) => void;
 
+  toggleSidebar: () => void;
+  openCtxMenu: (nodeId: string, x: number, y: number) => void;
+  closeCtxMenu: () => void;
+  openEdgeDetail: (edge: AggEdge) => void;
+  closeEdgeDetail: () => void;
+  /** 打开文件并把某一行滚动到高亮位置(边明细跳转调用点用) */
+  openFileAtLine: (path: string, line: number) => Promise<void>;
+  /** 打开文件(最近文件 tab 用),不改动图选中态 */
+  openFilePath: (path: string) => Promise<void>;
+  setPathFrom: (id: string) => void;
+  runPathTo: (id: string) => void;
+  swapPath: () => void;
+  exitPath: () => void;
+  /** 从 URL hash 恢复视图状态(首次加载用) */
+  applyHashState: () => void;
+
   openOverview: (force: boolean) => void;
   openExplain: (
     payload: { path?: string; start_line?: number; end_line?: number; node_id?: string },
@@ -133,6 +180,18 @@ export const useAppStore = create<AppState>((set, get) => {
       const node = get().idx?.nodeMap.get(snap.selectedId);
       if (node) void get().openNodeCode(node);
     }
+  };
+
+  const touchRecentNode = (id: string) => {
+    set((s) => ({
+      recentNodeIds: [id, ...s.recentNodeIds.filter((x) => x !== id)].slice(0, MAX_RECENT_NODES),
+    }));
+  };
+
+  const touchRecentFile = (path: string) => {
+    set((s) => ({
+      recentFiles: [path, ...s.recentFiles.filter((p) => p !== path)].slice(0, MAX_RECENT_FILES),
+    }));
   };
 
   return {
@@ -166,17 +225,45 @@ export const useAppStore = create<AppState>((set, get) => {
     healthLoading: false,
     healthError: null,
 
+    sidebarOpen: false,
+    ctxMenu: null,
+    edgeDetail: null,
+    recentFiles: [],
+    recentNodeIds: [],
+    pathFrom: null,
+    pathTo: null,
+
     init: async () => {
       try {
         const [a, p] = await Promise.all([fetchAnalysis(), fetchProjects()]);
         get().setAnalysis(a);
         set({ projects: p.projects });
+        get().applyHashState();
       } catch (e) {
         set({ error: String(e) });
       } finally {
         set({ loading: false });
       }
       void get().refreshStaleness();
+    },
+
+    applyHashState: () => {
+      const { idx } = get();
+      if (!idx || !window.location.hash) return;
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      const m = params.get("m");
+      const f = params.get("f");
+      const s = params.get("s");
+      const patch: Partial<AppState> = {};
+      if (m === "structure" || m === "callchain") patch.mode = m;
+      if (f && idx.nodeMap.has(f)) patch.focusId = f;
+      if (s && idx.nodeMap.has(s)) patch.selectedId = s;
+      if (Object.keys(patch).length === 0) return;
+      set(patch);
+      if (patch.selectedId) {
+        const node = idx.nodeMap.get(patch.selectedId);
+        if (node) void get().openNodeCode(node);
+      }
     },
 
     setAnalysis: (a) => {
@@ -215,6 +302,7 @@ export const useAppStore = create<AppState>((set, get) => {
             ? { start: node.start_line, end: node.end_line }
             : null;
         set({ file: f, highlight });
+        touchRecentFile(path);
       } catch (e) {
         console.error(e);
       }
@@ -222,6 +310,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     selectNode: (node) => {
       set({ selectedId: node.id });
+      touchRecentNode(node.id);
       void get().openNodeCode(node);
     },
 
@@ -269,6 +358,7 @@ export const useAppStore = create<AppState>((set, get) => {
         query: "",
         expandedIds: [],
       });
+      touchRecentNode(node.id);
       void openNodeCode(node);
     },
 
@@ -323,6 +413,12 @@ export const useAppStore = create<AppState>((set, get) => {
         healthReport: null,
         healthOpen: false,
         entryOpen: false,
+        ctxMenu: null,
+        edgeDetail: null,
+        recentFiles: [],
+        recentNodeIds: [],
+        pathFrom: null,
+        pathTo: null,
       });
       get().setAnalysis(a);
       await get().reloadProjects();
@@ -341,6 +437,12 @@ export const useAppStore = create<AppState>((set, get) => {
         healthReport: null,
         healthOpen: false,
         entryOpen: false,
+        ctxMenu: null,
+        edgeDetail: null,
+        recentFiles: [],
+        recentNodeIds: [],
+        pathFrom: null,
+        pathTo: null,
       });
     },
 
@@ -364,6 +466,51 @@ export const useAppStore = create<AppState>((set, get) => {
         past: [...s.past, { mode: s.mode, focusId: s.focusId, selectedId: s.selectedId }],
       });
       restore(snap);
+    },
+
+    toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+
+    openCtxMenu: (nodeId, x, y) => set({ ctxMenu: { nodeId, x, y } }),
+    closeCtxMenu: () => set({ ctxMenu: null }),
+
+    openEdgeDetail: (edge) => set({ edgeDetail: edge, entryOpen: false, healthOpen: false }),
+    closeEdgeDetail: () => set({ edgeDetail: null }),
+
+    openFileAtLine: async (path, line) => {
+      try {
+        const f = await fetchFile(path);
+        set({ file: f, highlight: { start: line, end: line } });
+        touchRecentFile(path);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    openFilePath: async (path) => {
+      if (get().file?.path === path) return;
+      try {
+        const f = await fetchFile(path);
+        set({ file: f, highlight: null });
+        touchRecentFile(path);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    setPathFrom: (id) => set({ pathFrom: id, pathTo: null }),
+
+    runPathTo: (id) => {
+      const { pathFrom } = get();
+      if (!pathFrom || pathFrom === id) return;
+      pushHistory();
+      set({ pathTo: id, mode: "path" });
+    },
+
+    swapPath: () => set((s) => ({ pathFrom: s.pathTo, pathTo: s.pathFrom })),
+
+    exitPath: () => {
+      pushHistory();
+      set({ mode: "structure", pathFrom: null, pathTo: null });
     },
 
     toggleEntryPanel: () => set((s) => ({ entryOpen: !s.entryOpen, healthOpen: false })),

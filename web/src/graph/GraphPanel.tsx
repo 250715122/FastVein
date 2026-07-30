@@ -27,6 +27,8 @@ interface GraphPanelProps {
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
   onToggleExpand: (node: TreeNode) => void;
+  onEdgeClick?: (edge: AggEdge) => void;
+  onNodeContextMenu?: (node: TreeNode, x: number, y: number) => void;
 }
 
 interface CodeNodeData extends Record<string, unknown> {
@@ -126,6 +128,8 @@ function InnerGraph(props: GraphPanelProps) {
     onSelect,
     onDrill,
     onToggleExpand,
+    onEdgeClick,
+    onNodeContextMenu,
   } = props;
   const [layout, setLayout] = useState<LevelLayout>({ top: [], groups: new Map() });
   const { fitView } = useReactFlow();
@@ -233,6 +237,17 @@ function InnerGraph(props: GraphPanelProps) {
       nodeTypes={nodeTypes}
       onNodeClick={(_, n) => onSelect((n.data as CodeNodeData).tree)}
       onNodeDoubleClick={(_, n) => onDrill((n.data as CodeNodeData).tree)}
+      onNodeContextMenu={(e, n) => {
+        e.preventDefault();
+        // 阻断冒泡:React 会在本事件内同步挂上"点击任意处关闭"的 window 监听,
+        // 不阻断的话菜单会被同一个事件立即关掉
+        e.stopPropagation();
+        onNodeContextMenu?.((n.data as CodeNodeData).tree, e.clientX, e.clientY);
+      }}
+      onEdgeClick={(_, e) => {
+        const agg = levelEdges[Number(e.id.slice(1))];
+        if (agg) onEdgeClick?.(agg);
+      }}
       minZoom={0.05}
       proOptions={{ hideAttribution: true }}
       nodesConnectable={false}

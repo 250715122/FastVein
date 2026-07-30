@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AiDrawer from "./ai/AiDrawer";
 import CodePanel from "./code/CodePanel";
+import ContextMenu from "./components/ContextMenu";
+import EdgeDrawer from "./components/EdgeDrawer";
 import EntryDrawer from "./components/EntryDrawer";
 import HealthDrawer from "./components/HealthDrawer";
 import Landing from "./components/Landing";
+import PathBar from "./components/PathBar";
 import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
+import TreeSidebar from "./components/TreeSidebar";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
-import { computeView } from "./model";
+import { computeView, findPath } from "./model";
 import { useAppStore } from "./store/appStore";
 import type { TreeNode } from "./types";
 
@@ -25,12 +29,18 @@ export default function App() {
   const filters = useAppStore((s) => s.filters);
   const expandedIds = useAppStore((s) => s.expandedIds);
 
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  const pathFrom = useAppStore((s) => s.pathFrom);
+  const pathTo = useAppStore((s) => s.pathTo);
+
   const init = useAppStore((s) => s.init);
   const selectNode = useAppStore((s) => s.selectNode);
   const drillNode = useAppStore((s) => s.drillNode);
   const toggleExpand = useAppStore((s) => s.toggleExpand);
   const lineClick = useAppStore((s) => s.lineClick);
   const openExplain = useAppStore((s) => s.openExplain);
+  const openEdgeDetail = useAppStore((s) => s.openEdgeDetail);
+  const openCtxMenu = useAppStore((s) => s.openCtxMenu);
 
   const [leftPct, setLeftPct] = useState(55);
   const dragging = useRef(false);
@@ -81,6 +91,26 @@ export default function App() {
     return computeView(analysis, idx, focusId, selectedId, mode, filters, expandedIds);
   }, [analysis, idx, focusId, selectedId, mode, filters, expandedIds]);
 
+  // 路径查询结果:path 模式下作为图内容渲染,同时供 PathBar 展示结论
+  const pathResult = useMemo(() => {
+    if (mode !== "path" || !analysis || !idx || !pathFrom || !pathTo) return null;
+    return findPath(analysis, idx, pathFrom, pathTo);
+  }, [mode, analysis, idx, pathFrom, pathTo]);
+
+  const graphNodes = mode === "path" ? (pathResult?.nodes ?? []) : view.nodes;
+  const graphEdges = mode === "path" ? (pathResult?.edges ?? []) : view.edges;
+
+  // 视图状态进 URL:刷新不丢位置,链接可直接分享
+  useEffect(() => {
+    if (!analysis) return;
+    const params = new URLSearchParams();
+    if (mode !== "structure") params.set("m", mode);
+    if (focusId !== "root") params.set("f", focusId);
+    if (selectedId) params.set("s", selectedId);
+    const hash = params.toString();
+    window.history.replaceState(null, "", hash ? `#${hash}` : window.location.pathname);
+  }, [analysis, mode, focusId, selectedId]);
+
   if (loading) return <div className="center-page">加载中…</div>;
   if (error && !analysis) return <div className="center-page error">{error}</div>;
   if (!analysis) return <Landing />;
@@ -89,27 +119,35 @@ export default function App() {
     <div className="app">
       <TopBar />
       <StaleBanner />
-      <FilterBar viewNodes={view.nodes} viewEdges={view.edges} />
+      <FilterBar viewNodes={graphNodes} viewEdges={graphEdges} />
+      <PathBar result={pathResult} />
 
       <div className="main">
+        {sidebarOpen && <TreeSidebar />}
         <div className="graph-pane" style={{ width: `${leftPct}%` }}>
           {mode === "callchain" && !selectedId ? (
             <div className="code-empty">
               <p>请先在结构视图中选中一个节点,再看调用链</p>
             </div>
-          ) : view.nodes.length === 0 ? (
+          ) : mode === "path" && !pathResult ? (
+            <div className="code-empty">
+              <p>{pathTo ? "两点之间没有找到调用路径" : "右键另一个节点,选「路径查询:→ 此节点」"}</p>
+            </div>
+          ) : graphNodes.length === 0 ? (
             <div className="code-empty">
               <p>当前过滤条件下无节点可显示</p>
             </div>
           ) : (
             <GraphPanel
-              levelNodes={view.nodes}
-              levelEdges={view.edges}
+              levelNodes={graphNodes}
+              levelEdges={graphEdges}
               expandedChildren={view.expandedChildren}
               selectedId={selectedId}
               onSelect={selectNode}
               onDrill={drillNode}
               onToggleExpand={toggleExpand}
+              onEdgeClick={openEdgeDetail}
+              onNodeContextMenu={(n, x, y) => openCtxMenu(n.id, x, y)}
             />
           )}
           <div className="legend">
@@ -154,6 +192,8 @@ export default function App() {
       <AiDrawer />
       <EntryDrawer />
       <HealthDrawer />
+      <EdgeDrawer />
+      <ContextMenu />
     </div>
   );
 }

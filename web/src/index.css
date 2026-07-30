@@ -865,3 +865,301 @@ body {
 .minimap {
   background: #151821 !important;
 }
+
+/* ---------- 搜索结果分组 ---------- */
+.search-results .sr-group {
+  display: block;
+  padding: 0;
+  cursor: default;
+}
+.search-results .sr-group:hover {
+  background: none;
+}
+.sr-group-head {
+  padding: 6px 8px 2px;
+  font-size: 11px;
+  color: #6b7280;
+  border-top: 1px solid #232838;
+}
+.sr-group:first-child .sr-group-head {
+  border-top: none;
+}
+.sr-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- 项目结构树侧栏 ---------- */
+.tree-sidebar {
+  width: 250px;
+  flex-shrink: 0;
+  overflow: auto;
+  background: #12151d;
+  border-right: 1px solid #262b38;
+  padding: 6px 4px;
+  font-size: 12.5px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.tree-row:hover {
+  background: #1c2130;
+}
+.tree-row.selected {
+  background: #24304d;
+}
+.tree-row.focused .tree-name {
+  color: #8ab4ff;
+}
+.tree-caret {
+  width: 16px;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: #6b7280;
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0;
+}
+.tree-caret.leaf {
+  display: inline-block;
+}
+.tree-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  color: #d7dae0;
+  cursor: pointer;
+  padding: 3px 4px;
+  font-size: 12.5px;
+  text-align: left;
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-count {
+  color: #565d6d;
+  font-size: 10.5px;
+}
+
+/* ---------- 路径查询状态条 ---------- */
+.path-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: #16203a;
+  border-bottom: 1px solid #24304d;
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+.path-tag {
+  color: #8ab4ff;
+  font-weight: 600;
+}
+.path-bar code {
+  background: #1d2438;
+  padding: 1px 8px;
+  border-radius: 4px;
+}
+.path-arrow {
+  color: #6b7280;
+}
+.path-status {
+  color: #9aa1af;
+}
+
+/* ---------- 节点右键菜单 ---------- */
+.ctx-menu {
+  position: fixed;
+  z-index: 300;
+  min-width: 190px;
+  background: #1a1e2a;
+  border: 1px solid #2c3242;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  padding: 4px;
+}
+.ctx-title {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8ab4ff;
+  border-bottom: 1px solid #232838;
+  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+.ctx-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  color: #d7dae0;
+  padding: 6px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.ctx-item:hover:not(:disabled) {
+  background: #232838;
+}
+.ctx-item:disabled {
+  color: #565d6d;
+  cursor: default;
+}
+.ctx-sep {
+  height: 1px;
+  background: #232838;
+  margin: 4px 6px;
+}
+
+/* ---------- 边明细抽屉 ---------- */
+.edge-summary {
+  color: #9aa1af;
+  font-size: 12.5px;
+  margin: 0 0 10px;
+}
+.edge-leaf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.edge-leaf-list > li {
+  background: #1a1e2a;
+  border: 1px solid #232838;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.leaf-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.leaf-node {
+  background: none;
+  border: none;
+  color: #8ab4ff;
+  cursor: pointer;
+  padding: 0;
+  font-size: 12.5px;
+}
+.leaf-node:hover {
+  text-decoration: underline;
+}
+.leaf-arrow {
+  color: #6b7280;
+}
+.leaf-weight {
+  color: #9aa1af;
+  font-size: 11.5px;
+}
+.leaf-heur {
+  color: #d9a441;
+  font-size: 11px;
+  border: 1px solid #4d4023;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.leaf-lines {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  color: #6b7280;
+  font-size: 11.5px;
+}
+
+/* ---------- 代码区:最近文件 tab 与大纲 ---------- */
+.file-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  background: #12151d;
+  border-bottom: 1px solid #262b38;
+  padding: 4px 6px 0;
+  flex-shrink: 0;
+}
+.file-tab {
+  background: none;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  color: #9aa1af;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file-tab:hover {
+  color: #d7dae0;
+}
+.file-tab.active {
+  background: #1a1e2a;
+  border-color: #262b38;
+  color: #d7dae0;
+}
+.outline-box {
+  position: relative;
+}
+.outline-list {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  z-index: 120;
+  width: 300px;
+  max-height: 50vh;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  background: #1a1e2a;
+  border: 1px solid #2c3242;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+}
+.outline-list button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  color: #d7dae0;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12.5px;
+  text-align: left;
+}
+.outline-list button:hover {
+  background: #232838;
+}
+.outline-line {
+  margin-left: auto;
+  color: #565d6d;
+  font-size: 11px;
+}
+
+/* 顶栏按钮激活态(结构树开关) */
+.btn.active {
+  border-color: #4a6fb5;
+  color: #8ab4ff;
+}

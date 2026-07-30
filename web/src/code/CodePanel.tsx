@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { openInIdea } from "../api";
+import { kindIcon } from "../model";
+import { useAppStore } from "../store/appStore";
 import type { FileContent } from "../types";
 
 interface CodePanelProps {
@@ -38,6 +40,26 @@ export default function CodePanel({
   const [selection, setSelection] = useState<{ path: string; start: number; end: number } | null>(
     null,
   );
+  const [outlineOpen, setOutlineOpen] = useState(false);
+
+  const analysis = useAppStore((s) => s.analysis);
+  const idx = useAppStore((s) => s.idx);
+  const recentFiles = useAppStore((s) => s.recentFiles);
+  const openFilePath = useAppStore((s) => s.openFilePath);
+
+  // 当前文件的大纲:position_index 里的节点条目,按嵌套关系缩进
+  const outline = useMemo(() => {
+    if (!file || !analysis || !idx) return [];
+    const entries = analysis.position_index[file.path] ?? [];
+    const stack: number[] = []; // 各层的 end 行
+    return entries.map((e) => {
+      while (stack.length && e.start > stack[stack.length - 1]) stack.pop();
+      const depth = stack.length;
+      stack.push(e.end);
+      const n = idx.nodeMap.get(e.node);
+      return { ...e, depth, name: n?.name ?? e.node, kind: n?.kind ?? "function" };
+    });
+  }, [file, analysis, idx]);
 
   const applyHighlight = () => {
     const ed = editorRef.current;
@@ -101,10 +123,51 @@ export default function CodePanel({
 
   return (
     <div className="code-panel">
+      {recentFiles.length > 1 && (
+        <div className="file-tabs">
+          {recentFiles.map((p) => (
+            <button
+              key={p}
+              className={`file-tab${p === file.path ? " active" : ""}`}
+              onClick={() => void openFilePath(p)}
+              title={p}
+            >
+              {p.split("/").pop()}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="code-toolbar">
         <span className="code-path" title={file.abs_path}>
           {file.path}
         </span>
+        {outline.length > 0 && (
+          <div className="outline-box">
+            <button className="btn" onClick={() => setOutlineOpen((v) => !v)} title="文件大纲">
+              大纲 {outlineOpen ? "▴" : "▾"}
+            </button>
+            {outlineOpen && (
+              <ul className="outline-list">
+                {outline.map((o, i) => (
+                  <li key={i}>
+                    <button
+                      style={{ paddingLeft: o.depth * 14 + 8 }}
+                      onClick={() => {
+                        setOutlineOpen(false);
+                        onLineClick(file.path, o.start);
+                      }}
+                      title={`${o.node} · L${o.start}-${o.end}`}
+                    >
+                      <span className={`node-icon kind-${o.kind}`}>{kindIcon(o.kind)}</span>
+                      {o.name}
+                      <span className="outline-line">L{o.start}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {selection && selection.path === file.path && (
           <button
             className="btn ai"

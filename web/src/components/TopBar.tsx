@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { kindIcon, pathFromRoot } from "../model";
+import { kindIcon, kindLabel, pathFromRoot, searchNodes } from "../model";
 import { useAppStore } from "../store/appStore";
 import type { TreeNode } from "../types";
 
@@ -32,18 +32,19 @@ export default function TopBar() {
     [idx, focusId, mode],
   );
 
-  const searchResults = useMemo(() => {
-    if (!idx || query.trim().length < 2) return [];
-    const q = query.trim().toLowerCase();
-    const out: TreeNode[] = [];
-    for (const n of idx.nodeMap.values()) {
-      if (n.kind !== "project" && n.name.toLowerCase().includes(q)) {
-        out.push(n);
-        if (out.length >= 20) break;
-      }
-    }
-    return out;
-  }, [idx, query]);
+  const recentNodeIds = useAppStore((s) => s.recentNodeIds);
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+
+  // 命中按类型分组展示:类 / 函数 / 模块 / 包
+  const searchGroups = useMemo(() => {
+    if (!idx) return [];
+    const hits = searchNodes(idx, query, recentNodeIds);
+    const order: TreeNode["kind"][] = ["class", "function", "module", "package"];
+    return order
+      .map((kind) => ({ kind, nodes: hits.filter((h) => h.node.kind === kind).map((h) => h.node) }))
+      .filter((g) => g.nodes.length > 0);
+  }, [idx, query, recentNodeIds]);
 
   if (!analysis) return null;
   const selectedNode = selectedId ? idx?.nodeMap.get(selectedId) : null;
@@ -79,6 +80,13 @@ export default function TopBar() {
       <button className="btn" onClick={startNewProject} title="分析新项目">
         + 新项目
       </button>
+      <button
+        className={`btn${sidebarOpen ? " active" : ""}`}
+        onClick={toggleSidebar}
+        title="IDE 式项目结构树,与图联动"
+      >
+        结构树
+      </button>
 
       {mode === "structure" && (
         <nav className="breadcrumb">
@@ -110,13 +118,20 @@ export default function TopBar() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {searchResults.length > 0 && (
+        {searchGroups.length > 0 && (
           <ul className="search-results">
-            {searchResults.map((n) => (
-              <li key={n.id} onMouseDown={() => gotoNode(n)}>
-                <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
-                <span className="sr-name">{n.name}</span>
-                <span className="sr-path">{n.id}</span>
+            {searchGroups.map((g) => (
+              <li key={g.kind} className="sr-group">
+                <div className="sr-group-head">{kindLabel(g.kind)}</div>
+                <ul>
+                  {g.nodes.map((n) => (
+                    <li key={n.id} onMouseDown={() => gotoNode(n)}>
+                      <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
+                      <span className="sr-name">{n.name}</span>
+                      <span className="sr-path">{n.id}</span>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

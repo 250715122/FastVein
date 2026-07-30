@@ -45,6 +45,8 @@ export interface AggEdge {
   type: RawEdge["type"];
   weight: number;
   confidence?: RawEdge["confidence"];
+  /** 构成这条聚合边的叶子级原始边(点边看明细用) */
+  leaves: RawEdge[];
 }
 
 const NOISE_RE =
@@ -103,6 +105,7 @@ export function aggregateEdges(
     if (cur) {
       cur.weight += e.weight;
       if (e.confidence === "certain") cur.confidence = "certain";
+      cur.leaves.push(e);
     } else {
       agg.set(key, {
         source: s,
@@ -110,6 +113,7 @@ export function aggregateEdges(
         type: e.type,
         weight: e.weight,
         confidence: e.confidence,
+        leaves: [e],
       });
     }
   }
@@ -179,6 +183,7 @@ export function buildCallChain(
     if (cur) {
       cur.weight += e.weight;
       if (e.confidence === "certain") cur.confidence = "certain";
+      cur.leaves.push(e);
     } else {
       agg.set(key, {
         source: e.source,
@@ -186,10 +191,110 @@ export function buildCallChain(
         type: "call",
         weight: e.weight,
         confidence: e.confidence,
+        leaves: [e],
       });
     }
   }
   return { nodes, edges: [...agg.values()] };
+}
+
+/** 路径查询结果:节点链 + 沿途的边;direction 标记实际找到的方向 */
+export interface PathResult {
+  nodes: TreeNode[];
+  edges: AggEdge[];
+  direction: "forward" | "reverse";
+}
+
+/**
+ * 两点之间最短调用路径(BFS,call+import+inherit 里只用 call)。
+ * 起终点若是包/模块,按"其下任意叶子"匹配。先查 from->to,查不到再查 to->from。
+ */
+export function findPath(
+  analysis: Analysis,
+  idx: TreeIndex,
+  fromId: string,
+  toId: string,
+): PathResult | null {
+  const callEdges = analysis.edges.filter((e) => e.type === "call");
+  const out = new Map<string, RawEdge[]>();
+  for (const e of callEdges) {
+    if (!out.has(e.source)) out.set(e.source, []);
+    out.get(e.source)!.push(e);
+  }
+
+  // 节点及其全部后代 id(包/类作为起终点时展开成叶子集合)
+  const descendants = (id: string): Set<string> => {
+    const root = idx.nodeMap.get(id);
+    const set = new Set<string>();
+    if (!root) return set;
+    const stack = [root];
+    while (stack.length) {
+      const n = stack.pop()!;
+      set.add(n.id);
+      stack.push(...n.children);
+    }
+    return set;
+  };
+
+  const bfs = (starts: Set<string>, goals: Set<string>): RawEdge[] | null => {
+    const prev = new Map<string, RawEdge>();
+    const visited = new Set(starts);
+    let frontier = [...starts];
+    if ([...starts].some((s) => goals.has(s))) return [];
+    while (frontier.length) {
+      const next: string[] = [];
+      for (const id of frontier) {
+        for (const e of out.get(id) ?? []) {
+          if (visited.has(e.target)) continue;
+          visited.add(e.target);
+          prev.set(e.target, e);
+          if (goals.has(e.target)) {
+            const path: RawEdge[] = [];
+            let cur = e.target;
+            while (prev.has(cur) && !starts.has(cur)) {
+              const pe = prev.get(cur)!;
+              path.unshift(pe);
+              cur = pe.source;
+            }
+            return path;
+          }
+          next.push(e.target);
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  };
+
+  const fromSet = descendants(fromId);
+  const toSet = descendants(toId);
+  let direction: PathResult["direction"] = "forward";
+  let path = bfs(fromSet, toSet);
+  if (path === null) {
+    path = bfs(toSet, fromSet);
+    direction = "reverse";
+  }
+  if (path === null) return null;
+
+  const nodeIds = new Set<string>();
+  for (const e of path) {
+    nodeIds.add(e.source);
+    nodeIds.add(e.target);
+  }
+  if (nodeIds.size === 0) {
+    // 起终点重合/包含,退化为单节点
+    nodeIds.add(direction === "forward" ? fromId : toId);
+  }
+  const nodes = [...nodeIds].map((id) => idx.nodeMap.get(id)).filter((n): n is TreeNode => !!n);
+  const edges: AggEdge[] = path.map((e) => ({
+    source: e.source,
+    target: e.target,
+    type: e.type,
+    weight: e.weight,
+    confidence: e.confidence,
+    leaves: [e],
+  }));
+  return { nodes, edges, direction };
 }
 
 /** 结构视图下的可见节点(应用噪声过滤)。 */
@@ -197,6 +302,53 @@ export function visibleChildren(focus: TreeNode, filters: GraphFilters): TreeNod
   let kids = focus.children;
   if (filters.hideNoise) kids = kids.filter((n) => !isNoiseNode(n));
   return kids;
+}
+
+/** 名字的缩写串:驼峰大写字母 + 下划线/连字符后的首字母,如 getUserById -> gubi */
+function abbrevOf(name: string): string {
+  let out = name[0] ?? "";
+  for (let i = 1; i < name.length; i++) {
+    const c = name[i];
+    if (c >= "A" && c <= "Z") out += c;
+    else if ((name[i - 1] === "_" || name[i - 1] === "-") && /[a-zA-Z]/.test(c)) out += c;
+  }
+  return out.toLowerCase();
+}
+
+export interface SearchHit {
+  node: TreeNode;
+  score: number;
+}
+
+/**
+ * 节点搜索:精确 > 前缀 > 子串 > 驼峰缩写;最近访问过的节点加分。
+ * 返回按分数降序的命中列表(上限 limit)。
+ */
+export function searchNodes(
+  idx: TreeIndex,
+  query: string,
+  recentIds: string[] = [],
+  limit = 30,
+): SearchHit[] {
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return [];
+  const recentRank = new Map(recentIds.map((id, i) => [id, recentIds.length - i]));
+  const hits: SearchHit[] = [];
+  for (const n of idx.nodeMap.values()) {
+    if (n.kind === "project") continue;
+    const name = n.name.toLowerCase();
+    let score: number;
+    if (name === q) score = 100;
+    else if (name.startsWith(q)) score = 80;
+    else if (name.includes(q)) score = 60;
+    else if (abbrevOf(n.name).startsWith(q)) score = 40;
+    else continue;
+    score += (recentRank.get(n.id) ?? 0) * 2; // 最近访问优先
+    if (n.kind === "class" || n.kind === "function") score += 5; // 通常搜的是符号而非目录
+    hits.push({ node: n, score });
+  }
+  hits.sort((a, b) => b.score - a.score || a.node.name.length - b.node.name.length);
+  return hits.slice(0, limit);
 }
 
 export function findNodeAtLine(entries: PositionEntry[] | undefined, line: number): string | null {
@@ -274,6 +426,8 @@ export function computeView(
   expandedIds: string[] = [],
 ): ViewResult {
   const none = new Map<string, TreeNode[]>();
+  // path 模式由 App 层直接用 findPath 的结果渲染,不走 computeView
+  if (mode === "path") return { nodes: [], edges: [], expandedChildren: none };
   if (mode === "callchain") {
     if (!selectedId) return { nodes: [], edges: [], expandedChildren: none };
     return {
