@@ -1,4 +1,11 @@
-import type { Analysis, FileContent, HealthReport, ProjectMeta, Staleness } from "./types";
+import type {
+  Analysis,
+  CorenessReport,
+  FileContent,
+  HealthReport,
+  ProjectMeta,
+  Staleness,
+} from "./types";
 
 export async function fetchAnalysis(): Promise<Analysis | null> {
   const res = await fetch("/api/analysis");
@@ -133,6 +140,12 @@ export async function fetchStaleness(): Promise<Staleness> {
 export async function fetchHealthReport(): Promise<HealthReport> {
   const res = await fetch("/api/health-report");
   if (!res.ok) throw new Error("获取体检报告失败");
+  return res.json();
+}
+
+export async function fetchCoreness(): Promise<CorenessReport> {
+  const res = await fetch("/api/coreness");
+  if (!res.ok) throw new Error("获取核心度失败");
   return res.json();
 }
 

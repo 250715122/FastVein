@@ -405,11 +405,13 @@ export const DEFAULT_FILTERS: GraphFilters = {
   showInherit: true,
   egoOnly: false,
   hideHeuristic: false,
+  skeletonOnly: false,
   callDepth: 2,
   chainDirection: "out",
 };
 
-// 过滤器 <-> URL hash 的紧凑编码:6 位开关 + 深度 + 方向,如 "110110-2-out"
+// 过滤器 <-> URL hash 的紧凑编码:7 位开关 + 深度 + 方向,如 "1101100-2-out"
+// (兼容旧 6 位格式:第 7 位缺省为 0)
 const FILTER_BOOL_KEYS = [
   "hideNoise",
   "showCall",
@@ -417,6 +419,7 @@ const FILTER_BOOL_KEYS = [
   "showInherit",
   "egoOnly",
   "hideHeuristic",
+  "skeletonOnly",
 ] as const;
 
 /** 与默认值一致时返回 null(URL 里省略该参数) */
@@ -428,11 +431,11 @@ export function encodeFilters(f: GraphFilters): string | null {
 }
 
 export function decodeFilters(s: string): GraphFilters | null {
-  const m = /^([01]{6})-(\d)-(out|in|both)$/.exec(s);
+  const m = /^([01]{6,7})-(\d)-(out|in|both)$/.exec(s);
   if (!m) return null;
   const f = { ...DEFAULT_FILTERS };
   FILTER_BOOL_KEYS.forEach((k, i) => {
-    f[k] = m[1][i] === "1";
+    if (i < m[1].length) f[k] = m[1][i] === "1";
   });
   f.callDepth = Math.min(6, Math.max(1, Number(m[2])));
   f.chainDirection = m[3] as GraphFilters["chainDirection"];
@@ -446,6 +449,20 @@ export interface ViewResult {
   expandedChildren: Map<string, TreeNode[]>;
 }
 
+/** 只看骨架:保留当前层核心度 top 20% 的节点(至少 5 个,选中节点始终保留) */
+export function applySkeleton(
+  nodes: TreeNode[],
+  scores: Record<string, number>,
+  selectedId: string | null,
+): TreeNode[] {
+  if (nodes.length <= 5) return nodes;
+  const keep = Math.max(5, Math.ceil(nodes.length * 0.2));
+  const ranked = [...nodes].sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0));
+  const kept = new Set(ranked.slice(0, keep).map((n) => n.id));
+  if (selectedId) kept.add(selectedId);
+  return nodes.filter((n) => kept.has(n.id));
+}
+
 export function computeView(
   analysis: Analysis,
   idx: TreeIndex,
@@ -454,6 +471,7 @@ export function computeView(
   mode: ViewMode,
   filters: GraphFilters,
   expandedIds: string[] = [],
+  corenessScores: Record<string, number> | null = null,
 ): ViewResult {
   const none = new Map<string, TreeNode[]>();
   // path 模式由 App 层直接用 findPath 的结果渲染,不走 computeView
@@ -466,7 +484,10 @@ export function computeView(
     };
   }
   const focus = idx.nodeMap.get(focusId) ?? analysis.tree;
-  const nodes = visibleChildren(focus, filters);
+  let nodes = visibleChildren(focus, filters);
+  if (filters.skeletonOnly && corenessScores) {
+    nodes = applySkeleton(nodes, corenessScores, selectedId);
+  }
   // 只对当前层内、有可见子节点的节点生效
   const expandedChildren = new Map<string, TreeNode[]>();
   const levelIds = new Set(nodes.map((n) => n.id));
@@ -478,6 +499,11 @@ export function computeView(
     if (kids.length > 0) expandedChildren.set(id, kids);
   }
   const expandedSet = new Set(expandedChildren.keys());
-  const edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet);
+  let edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet);
+  if (filters.skeletonOnly && corenessScores) {
+    const visible = new Set(nodes.map((n) => n.id));
+    for (const kids of expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
+    edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
+  }
   return { nodes, edges, expandedChildren };
 }

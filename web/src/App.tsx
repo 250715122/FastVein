@@ -33,6 +33,7 @@ export default function App() {
   const pathFrom = useAppStore((s) => s.pathFrom);
   const pathTo = useAppStore((s) => s.pathTo);
   const pulse = useAppStore((s) => s.pulse);
+  const coreness = useAppStore((s) => s.coreness);
 
   const init = useAppStore((s) => s.init);
   const selectNode = useAppStore((s) => s.selectNode);
@@ -102,8 +103,17 @@ export default function App() {
         edges: [],
         expandedChildren: new Map<string, TreeNode[]>(),
       };
-    return computeView(analysis, idx, focusId, selectedId, mode, filters, expandedIds);
-  }, [analysis, idx, focusId, selectedId, mode, filters, expandedIds]);
+    return computeView(
+      analysis,
+      idx,
+      focusId,
+      selectedId,
+      mode,
+      filters,
+      expandedIds,
+      coreness?.scores ?? null,
+    );
+  }, [analysis, idx, focusId, selectedId, mode, filters, expandedIds, coreness]);
 
   // 路径查询结果:path 模式下作为图内容渲染,同时供 PathBar 展示结论
   const pathResult = useMemo(() => {
@@ -168,6 +178,7 @@ export default function App() {
               expandedChildren={view.expandedChildren}
               selectedId={selectedId}
               pulse={pulse}
+              coreness={coreness}
               onSelect={selectNode}
               onDrill={drillNode}
               onToggleExpand={toggleExpand}

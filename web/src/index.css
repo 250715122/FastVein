@@ -300,6 +300,35 @@ body {
     opacity: 0;
   }
 }
+
+/* 核心度视觉分级:当前层前 20% 亮边框+粗名字,前 50% 次之 */
+.code-node.core-hi {
+  border-color: #6d84b8;
+  background: #1e2433;
+}
+.code-node.core-hi .node-name {
+  font-weight: 700;
+  color: #f0f3f9;
+}
+.code-node.core-mid {
+  border-color: #3d4763;
+}
+.code-node.core-hi.selected,
+.code-node.core-mid.selected {
+  border-color: #5b8def;
+}
+.tip-core {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid #2c3242;
+  color: #8ab4ff;
+  font-size: 10px;
+}
+.tip-core-comp {
+  display: block;
+  color: #6b7280;
+  margin-top: 2px;
+}
 .code-node:hover {
   border-color: #4a5268;
 }
@@ -505,6 +534,10 @@ body {
 .entry-tag.kind-size {
   background: #2c3848;
   color: #7bc4e5;
+}
+.entry-tag.kind-hot {
+  background: #48402c;
+  color: #e5c37b;
 }
 .entry-path {
   font-weight: 600;

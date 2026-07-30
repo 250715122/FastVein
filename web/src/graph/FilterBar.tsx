@@ -17,6 +17,7 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
   const onChange = useAppStore((s) => s.setFilters);
   const analysis = useAppStore((s) => s.analysis);
   const selectedId = useAppStore((s) => s.selectedId);
+  const hasCoreness = useAppStore((s) => !!s.coreness);
 
   const [copied, setCopied] = useState(false);
 
@@ -142,6 +143,20 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
             disabled={!hasSelection}
           />
           仅相关边
+        </label>
+      )}
+      {mode === "structure" && (
+        <label
+          className="filter-item"
+          title="只保留当前层核心度靠前的节点(依赖枢纽/入口主线/热点),先看主干再看细节"
+        >
+          <input
+            type="checkbox"
+            checked={filters.skeletonOnly}
+            onChange={(e) => set({ skeletonOnly: e.target.checked })}
+            disabled={!hasCoreness}
+          />
+          只看骨架
         </label>
       )}
       <label className="filter-item" title="隐藏类型注解等启发式解析出的调用边">

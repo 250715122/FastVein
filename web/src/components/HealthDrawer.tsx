@@ -8,8 +8,11 @@ export default function HealthDrawer() {
   const error = useAppStore((s) => s.healthError);
   const toggle = useAppStore((s) => s.toggleHealthPanel);
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
+  const coreness = useAppStore((s) => s.coreness);
+  const openFilePath = useAppStore((s) => s.openFilePath);
 
   if (!open) return null;
+  const hotspots = coreness?.hotspots ?? [];
 
   return (
     <aside className="ai-drawer health-drawer">
@@ -79,6 +82,27 @@ export default function HealthDrawer() {
                 </li>
               ))}
             </ul>
+
+            {coreness?.git && (
+              <>
+                <h3>热点文件 TOP{hotspots.length}</h3>
+                <p className="drawer-hint">
+                  Git 提交次数 × 文件行数:改得勤又块头大的文件,最值得先读/先重构。
+                </p>
+                {hotspots.length === 0 && <p className="drawer-empty">没有发现。</p>}
+                <ul className="entry-list">
+                  {hotspots.map((h, i) => (
+                    <li key={i} onClick={() => void openFilePath(h.path)} title={h.path}>
+                      <span className="entry-tag kind-hot">{h.commits} 次提交</span>
+                      <span className="entry-path">{h.path.split("/").pop()}</span>
+                      <span className="entry-node">
+                        {h.path} · {h.lines} 行
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
       </div>

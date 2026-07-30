@@ -16,7 +16,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import type { AggEdge } from "../model";
 import { kindIcon, kindLabel } from "../model";
-import type { EdgeType, TreeNode } from "../types";
+import type { CorenessReport, EdgeType, TreeNode } from "../types";
 import { layoutLevel, type LevelLayout } from "./layout";
 
 interface GraphPanelProps {
@@ -26,6 +26,8 @@ interface GraphPanelProps {
   selectedId: string | null;
   /** 跳转落点脉冲:命中节点播放一次高亮动画 */
   pulse?: { id: string; seq: number } | null;
+  /** 核心度报告(节点视觉分级 + 悬停构成) */
+  coreness?: CorenessReport | null;
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
   onToggleExpand: (node: TreeNode) => void;
@@ -41,15 +43,23 @@ interface CodeNodeData extends Record<string, unknown> {
   expandable: boolean;
   /** 非 null 时渲染脉冲光环,seq 变化触发动画重放 */
   pulseSeq: number | null;
+  /** 核心度层级:hi=当前层前 20%,mid=前 50%;null=无数据 */
+  coreTier: "hi" | "mid" | null;
+  /** 核心度分数与构成 [PageRank, fan-in, 入口可达, 热点] */
+  coreScore?: number;
+  coreComp?: number[];
   onToggleExpand?: (node: TreeNode) => void;
 }
+
+const COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"];
 
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const n = data.tree;
   const drillable = n.children.length > 0;
   const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
+  const tierCls = data.coreTier ? ` core-${data.coreTier}` : "";
   return (
-    <div className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}`}>
+    <div className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}${tierCls}`}>
       {data.pulseSeq != null && <span key={data.pulseSeq} className="pulse-ring" />}
       <Handle type="target" position={Position.Top} className="port" />
       <div className="node-head">
@@ -81,6 +91,19 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
         </div>
         {n.signature && <code className="tip-sig">{n.signature}</code>}
         {docLines && <p className="tip-doc">{docLines}</p>}
+        {data.coreScore != null && (
+          <div className="tip-core">
+            核心度 {Math.round(data.coreScore * 100)}%
+            {data.coreComp && (
+              <span className="tip-core-comp">
+                {data.coreComp
+                  .map((v, i) => (v > 0.05 ? `${COMP_LABELS[i]} ${Math.round(v * 100)}%` : null))
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
+          </div>
+        )}
       </div>
       <Handle type="source" position={Position.Bottom} className="port" />
     </div>
@@ -133,6 +156,7 @@ function InnerGraph(props: GraphPanelProps) {
     expandedChildren,
     selectedId,
     pulse,
+    coreness,
     onSelect,
     onDrill,
     onToggleExpand,
@@ -164,6 +188,24 @@ function InnerGraph(props: GraphPanelProps) {
     };
   }, [levelNodes, levelEdges, expandedChildren, fitView]);
 
+  // 核心度分层(相对当前层):前 20% = hi(亮边框+粗名字),前 50% = mid
+  const coreTiers = useMemo(() => {
+    const map = new Map<string, "hi" | "mid">();
+    if (!coreness) return map;
+    const scored = levelNodes
+      .map((n) => ({ id: n.id, s: coreness.scores[n.id] ?? 0 }))
+      .filter((x) => x.s > 0)
+      .sort((a, b) => b.s - a.s);
+    if (scored.length < 3) return map;
+    const hiCount = Math.ceil(scored.length * 0.2);
+    const midCount = Math.ceil(scored.length * 0.5);
+    scored.forEach((x, i) => {
+      if (i < hiCount) map.set(x.id, "hi");
+      else if (i < midCount) map.set(x.id, "mid");
+    });
+    return map;
+  }, [levelNodes, coreness]);
+
   const flowNodes = useMemo<FlowNode[]>(() => {
     const out: FlowNode[] = [];
     for (const l of layout.top) {
@@ -193,6 +235,9 @@ function InnerGraph(props: GraphPanelProps) {
             selected: l.node.id === selectedId,
             expandable: l.node.children.length > 0,
             pulseSeq: pulse && pulse.id === l.node.id ? pulse.seq : null,
+            coreTier: coreTiers.get(l.node.id) ?? null,
+            coreScore: coreness?.scores[l.node.id],
+            coreComp: coreness?.components[l.node.id],
             onToggleExpand,
           } satisfies CodeNodeData,
         });
@@ -214,12 +259,15 @@ function InnerGraph(props: GraphPanelProps) {
             selected: k.node.id === selectedId,
             expandable: false,
             pulseSeq: pulse && pulse.id === k.node.id ? pulse.seq : null,
+            coreTier: null,
+            coreScore: coreness?.scores[k.node.id],
+            coreComp: coreness?.components[k.node.id],
           } satisfies CodeNodeData,
         });
       }
     }
     return out;
-  }, [layout, selectedId, pulse, onToggleExpand]);
+  }, [layout, selectedId, pulse, coreness, coreTiers, onToggleExpand]);
 
   // 密集图降级:标签与小地图是大图渲染的主要开销
   const dense = levelNodes.length > 200 || levelEdges.length > 400;

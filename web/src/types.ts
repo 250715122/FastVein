@@ -76,6 +76,22 @@ export interface HealthReport {
   oversized: HealthOversized[];
 }
 
+export interface Hotspot {
+  path: string;
+  commits: number;
+  lines: number;
+  score: number;
+}
+
+/** 核心度报告:节点 0-1 分数 + 构成明细 + Git 热点文件榜 */
+export interface CorenessReport {
+  scores: Record<string, number>;
+  /** node id -> [PageRank, fan-in, 入口可达, Git 热点](各自 0-1) */
+  components: Record<string, number[]>;
+  hotspots: Hotspot[];
+  git: boolean;
+}
+
 export interface Analysis {
   schema_version: number;
   project: {
@@ -133,6 +149,7 @@ export interface GraphFilters {
   showInherit: boolean;
   egoOnly: boolean; // 只显示与选中节点相关的边
   hideHeuristic: boolean; // 隐藏启发式边
+  skeletonOnly: boolean; // 只看骨架:仅保留当前层核心度靠前的节点
   callDepth: number; // 调用链深度
   chainDirection: ChainDirection; // 调用链方向
 }

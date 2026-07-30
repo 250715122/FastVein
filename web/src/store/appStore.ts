@@ -4,6 +4,7 @@ import {
   aiExplain,
   aiOverview,
   fetchAnalysis,
+  fetchCoreness,
   fetchFile,
   fetchHealthReport,
   fetchProjects,
@@ -21,6 +22,7 @@ import {
 } from "../model";
 import type {
   Analysis,
+  CorenessReport,
   FileContent,
   GraphFilters,
   HealthReport,
@@ -117,6 +119,9 @@ interface AppState {
   healthReport: HealthReport | null;
   healthLoading: boolean;
   healthError: string | null;
+
+  /** 核心度报告(分析加载后异步获取,失败不阻塞) */
+  coreness: CorenessReport | null;
 
   /** 结构树侧栏是否展开 */
   sidebarOpen: boolean;
@@ -259,6 +264,7 @@ export const useAppStore = create<AppState>((set, get) => {
     healthReport: null,
     healthLoading: false,
     healthError: null,
+    coreness: null,
 
     sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
@@ -316,8 +322,13 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setAnalysis: (a) => {
-      set({ analysis: a, idx: a ? indexTree(a.tree) : null });
+      set({ analysis: a, idx: a ? indexTree(a.tree) : null, coreness: null });
       void get().refreshStaleness();
+      if (a) {
+        fetchCoreness()
+          .then((c) => set({ coreness: c }))
+          .catch(() => set({ coreness: null }));
+      }
     },
 
     setQuery: (query) => set({ query }),
