@@ -260,6 +260,7 @@ body {
   flex-direction: column;
 }
 .splitter {
+  position: relative;
   width: 5px;
   cursor: col-resize;
   background: #1a1e2a;
@@ -267,6 +268,31 @@ body {
 }
 .splitter:hover {
   background: #5b8def;
+}
+.splitter.collapsed {
+  cursor: default;
+}
+/* 分隔条中央的收起/展开代码区按钮 */
+.split-toggle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 18px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #2c3648;
+  border-radius: 6px;
+  background: #1f2534;
+  color: #9aa1af;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 15;
+}
+.split-toggle:hover {
+  background: #2b4a86;
+  color: #dbe6ff;
 }
 
 /* ---------- 图节点 ---------- */
@@ -712,7 +738,8 @@ body {
 
 .legend {
   position: absolute;
-  left: 12px;
+  /* 让开左下角的 React Flow 缩放/适配控件,避免遮挡 */
+  left: 52px;
   bottom: 12px;
   z-index: 10;
   display: flex;

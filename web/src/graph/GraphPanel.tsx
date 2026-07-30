@@ -206,10 +206,15 @@ function InnerGraph(props: GraphPanelProps) {
     [],
   );
 
+  // 概念标注影响节点高度,布局需要知道哪些节点带副标题(只取 id 集合,文本变化不触发重排)
+  const moduleNotes = useAppStore((s) => s.moduleNotes);
+  const noteKey = Object.keys(moduleNotes).sort().join("|");
+  const noteIds = useMemo(() => new Set(noteKey ? noteKey.split("|") : []), [noteKey]);
+
   // 布局只随层级内容变化重算(异步 ELK);选中态由 useMemo 派生
   useEffect(() => {
     let cancelled = false;
-    layoutLevel(levelNodes, levelEdges, expandedChildren).then((laid) => {
+    layoutLevel(levelNodes, levelEdges, expandedChildren, noteIds).then((laid) => {
       if (cancelled) return;
       setLayout(laid);
       requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300 }));
@@ -217,7 +222,7 @@ function InnerGraph(props: GraphPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [levelNodes, levelEdges, expandedChildren, fitView]);
+  }, [levelNodes, levelEdges, expandedChildren, noteIds, fitView]);
 
   // 核心度分层(相对当前层):前 20% = hi(亮边框+粗名字),前 50% = mid
   const coreTiers = useMemo(() => {

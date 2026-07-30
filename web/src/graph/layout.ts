@@ -22,9 +22,11 @@ export interface LevelLayout {
   groups: Map<string, LaidOutNode[]>;
 }
 
-export function nodeSize(n: TreeNode): { width: number; height: number } {
+export function nodeSize(n: TreeNode, noteIds?: Set<string>): { width: number; height: number } {
   const width = Math.max(150, Math.min(280, n.name.length * 8.5 + 90));
-  return { width, height: 52 };
+  // 带概念标注副标题的节点渲染更高,布局尺寸必须跟上,否则分组框会低估高度导致子节点溢出重叠
+  const height = noteIds?.has(n.id) ? 72 : 52;
+  return { width, height };
 }
 
 const GROUP_PAD = 14;
@@ -32,14 +34,17 @@ const GROUP_HEADER = 36;
 const CELL_GAP = 12;
 
 /** 分组框内子节点网格布局,返回子节点相对坐标与分组框整体尺寸。 */
-function gridLayout(children: TreeNode[]): {
+function gridLayout(
+  children: TreeNode[],
+  noteIds?: Set<string>,
+): {
   placed: LaidOutNode[];
   width: number;
   height: number;
 } {
-  const sizes = children.map(nodeSize);
+  const sizes = children.map((c) => nodeSize(c, noteIds));
   const cellW = Math.max(...sizes.map((s) => s.width)) + CELL_GAP;
-  const cellH = 52 + CELL_GAP;
+  const cellH = Math.max(...sizes.map((s) => s.height)) + CELL_GAP;
   const cols = Math.min(children.length, Math.max(2, Math.ceil(Math.sqrt(children.length))));
   const rows = Math.ceil(children.length / cols);
   const placed = children.map((c, i) => ({
@@ -59,13 +64,14 @@ export async function layoutLevel(
   nodes: TreeNode[],
   edges: AggEdge[],
   expandedChildren: Map<string, TreeNode[]> = new Map(),
+  noteIds?: Set<string>,
 ): Promise<LevelLayout> {
   if (nodes.length === 0) return { top: [], groups: new Map() };
 
   const groups = new Map<string, LaidOutNode[]>();
   const groupSizes = new Map<string, { width: number; height: number }>();
   for (const [id, kids] of expandedChildren) {
-    const g = gridLayout(kids);
+    const g = gridLayout(kids, noteIds);
     groups.set(id, g.placed);
     groupSizes.set(id, { width: g.width, height: g.height });
   }
@@ -92,7 +98,7 @@ export async function layoutLevel(
       // 大图降级:NETWORK_SIMPLEX 质量最好但代价高,超阈值换快速策略
       "elk.layered.nodePlacement.strategy": nodes.length > 300 ? "SIMPLE" : "NETWORK_SIMPLEX",
     },
-    children: nodes.map((n) => ({ id: n.id, ...(groupSizes.get(n.id) ?? nodeSize(n)) })),
+    children: nodes.map((n) => ({ id: n.id, ...(groupSizes.get(n.id) ?? nodeSize(n, noteIds)) })),
     edges: topEdges.map((e, i) => ({
       id: `e${i}`,
       sources: [e.source],
@@ -103,7 +109,7 @@ export async function layoutLevel(
   const pos = new Map((res.children ?? []).map((c) => [c.id, c]));
   const top = nodes.map((n) => {
     const p = pos.get(n.id);
-    const size = groupSizes.get(n.id) ?? nodeSize(n);
+    const size = groupSizes.get(n.id) ?? nodeSize(n, noteIds);
     return { node: n, x: p?.x ?? 0, y: p?.y ?? 0, ...size };
   });
   return { top, groups };

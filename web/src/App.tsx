@@ -50,18 +50,22 @@ export default function App() {
 
   const [leftPct, setLeftPct] = useState(() => {
     const saved = Number(localStorage.getItem("codemap.leftPct"));
-    return Number.isFinite(saved) && saved >= 25 && saved <= 80 ? saved : 55;
+    return Number.isFinite(saved) && saved >= 15 && saved <= 92 ? saved : 55;
   });
+  const [codeCollapsed, setCodeCollapsed] = useState(
+    () => localStorage.getItem("codemap.codeCollapsed") === "1",
+  );
   const dragging = useRef(false);
 
-  // 分栏比例记忆:下次打开保持用户习惯的布局
+  // 分栏比例与代码区折叠状态记忆:下次打开保持用户习惯的布局
   useEffect(() => {
     try {
       localStorage.setItem("codemap.leftPct", String(Math.round(leftPct)));
+      localStorage.setItem("codemap.codeCollapsed", codeCollapsed ? "1" : "0");
     } catch {
       /* 忽略写入失败 */
     }
-  }, [leftPct]);
+  }, [leftPct, codeCollapsed]);
 
   useEffect(() => {
     void init();
@@ -85,7 +89,7 @@ export default function App() {
   useEffect(() => {
     const move = (e: MouseEvent) => {
       if (!dragging.current) return;
-      setLeftPct(Math.min(80, Math.max(25, (e.clientX / window.innerWidth) * 100)));
+      setLeftPct(Math.min(92, Math.max(15, (e.clientX / window.innerWidth) * 100)));
     };
     const up = () => {
       dragging.current = false;
@@ -157,7 +161,7 @@ export default function App() {
 
       <div className="main">
         {sidebarOpen && <TreeSidebar />}
-        <div className="graph-pane" style={{ width: `${leftPct}%` }}>
+        <div className="graph-pane" style={{ width: codeCollapsed ? "100%" : `${leftPct}%` }}>
           {mode === "callchain" && !selectedId ? (
             <div className="code-empty">
               <p>请先在结构视图中选中一个节点,再看调用链</p>
@@ -220,25 +224,38 @@ export default function App() {
           </div>
         </div>
         <div
-          className="splitter"
+          className={`splitter${codeCollapsed ? " collapsed" : ""}`}
           onMouseDown={() => {
+            if (codeCollapsed) return;
             dragging.current = true;
             document.body.style.cursor = "col-resize";
           }}
-        />
-        <div className="code-pane" style={{ width: `${100 - leftPct}%` }}>
-          <CodePanel
-            file={file}
-            highlight={highlight}
-            onLineClick={lineClick}
-            onExplainRange={(path, start, end) =>
-              openExplain(
-                { path, start_line: start, end_line: end },
-                `AI 解读:${path.split("/").pop()} L${start}-${end}`,
-              )
-            }
-          />
+          onDoubleClick={() => setCodeCollapsed((c) => !c)}
+        >
+          <button
+            className="split-toggle"
+            title={codeCollapsed ? "展开代码区" : "收起代码区(双击分隔条同效)"}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => setCodeCollapsed((c) => !c)}
+          >
+            {codeCollapsed ? "⟨" : "⟩"}
+          </button>
         </div>
+        {!codeCollapsed && (
+          <div className="code-pane" style={{ width: `${100 - leftPct}%` }}>
+            <CodePanel
+              file={file}
+              highlight={highlight}
+              onLineClick={lineClick}
+              onExplainRange={(path, start, end) =>
+                openExplain(
+                  { path, start_line: start, end_line: end },
+                  `AI 解读:${path.split("/").pop()} L${start}-${end}`,
+                )
+              }
+            />
+          </div>
+        )}
       </div>
       <AiDrawer />
       <TourGuide />
