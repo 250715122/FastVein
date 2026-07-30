@@ -312,7 +312,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const pf = params.get("pf");
       const pt = params.get("pt");
       const patch: Partial<AppState> = {};
-      if (m === "structure" || m === "callchain") patch.mode = m;
+      if (m === "structure" || m === "callchain" || m === "data") patch.mode = m;
       if (f && idx.nodeMap.has(f)) patch.focusId = f;
       if (s && idx.nodeMap.has(s)) patch.selectedId = s;
       if (flt) {

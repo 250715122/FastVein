@@ -11,6 +11,7 @@ import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
 import TreeSidebar from "./components/TreeSidebar";
 import WalkPanel from "./components/WalkPanel";
+import DataPanel from "./components/DataPanel";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
 import { computeView, encodeFilters, findPath } from "./model";
@@ -170,7 +171,11 @@ export default function App() {
             </div>
           ) : graphNodes.length === 0 ? (
             <div className="code-empty">
-              <p>当前过滤条件下无节点可显示</p>
+              <p>
+                {mode === "data"
+                  ? "在左侧列表点选一个数据对象,查看谁创建它、谁读取它"
+                  : "当前过滤条件下无节点可显示"}
+              </p>
             </div>
           ) : (
             <GraphPanel
@@ -191,6 +196,7 @@ export default function App() {
             />
           )}
           <WalkPanel />
+          <DataPanel />
           <div className="legend">
             <span>
               <i className="line call" /> 调用

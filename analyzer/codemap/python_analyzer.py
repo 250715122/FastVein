@@ -51,6 +51,57 @@ def _rel(path: Path, root: Path) -> str:
 
 _HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
 
+# 数据对象识别(schema v4):强信号 = 装饰器/知名数据基类;弱信号 = Base 类基类且有字段
+_DATA_DECORATORS = {"dataclass", "define"}
+_DATA_BASES_STRONG = {"BaseModel", "Model", "TypedDict", "NamedTuple", "Struct", "SQLModel"}
+_DATA_BASES_WEAK = {"Base", "DeclarativeBase"}
+_ORM_FIELD_FUNCS = {"Column", "relationship", "ForeignKey", "Field", "fields"}
+
+
+def _detect_data_object(stmt: ast.ClassDef) -> tuple[bool, list[dict[str, str]]]:
+    """判断类是否为核心数据对象(dataclass/pydantic/ORM 等),并提取字段清单。"""
+    deco_names: set[str] = set()
+    for d in stmt.decorator_list:
+        t = d.func if isinstance(d, ast.Call) else d
+        if isinstance(t, ast.Name):
+            deco_names.add(t.id)
+        elif isinstance(t, ast.Attribute):
+            deco_names.add(t.attr)
+    base_names: set[str] = set()
+    for b in stmt.bases:
+        t = b.value if isinstance(b, ast.Subscript) else b
+        if isinstance(t, ast.Name):
+            base_names.add(t.id)
+        elif isinstance(t, ast.Attribute):
+            base_names.add(t.attr)
+
+    fields: list[dict[str, str]] = []
+    for s in stmt.body:
+        if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
+            if s.target.id.startswith("_"):
+                continue
+            try:
+                ftype = ast.unparse(s.annotation)
+            except Exception:
+                ftype = ""
+            fields.append({"name": s.target.id, "type": ftype})
+        elif (
+            isinstance(s, ast.Assign)
+            and len(s.targets) == 1
+            and isinstance(s.targets[0], ast.Name)
+            and not s.targets[0].id.startswith("_")
+            and isinstance(s.value, ast.Call)
+        ):
+            fn = s.value.func
+            fname = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+            # Django models.CharField(...) / SQLAlchemy Column(...) / tortoise fields.IntField(...)
+            if fname.endswith("Field") or fname in _ORM_FIELD_FUNCS:
+                fields.append({"name": s.targets[0].id, "type": fname})
+
+    strong = bool(deco_names & _DATA_DECORATORS or base_names & _DATA_BASES_STRONG)
+    weak = bool(base_names & _DATA_BASES_WEAK) and len(fields) >= 1
+    return strong or weak, fields
+
 
 def _route_decorator(dec: ast.expr) -> tuple[str, str] | None:
     """识别 Flask/FastAPI 风格的路由装饰器,返回 (HTTP方法, 路径) 或 None。
@@ -312,6 +363,10 @@ class PythonAnalyzer:
                     end_line=stmt.end_lineno,
                     docstring=ast.get_docstring(stmt),
                 )
+                is_data, data_fields = _detect_data_object(stmt)
+                if is_data:
+                    node.role = "data"
+                    node.fields = data_fields
                 parent.children.append(node)
                 self.node_count += 1
                 index.append(

@@ -1346,6 +1346,85 @@ body {
   font-size: 12px;
 }
 
+/* ---------- 数据视图 ---------- */
+.code-node.role-data {
+  border-color: #3f6b4a;
+  background: #17211a;
+}
+.code-node.role-data .node-icon {
+  color: #7bc47f;
+}
+.code-node.role-data.selected {
+  border-color: #7bc47f;
+}
+.tip-fields {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid #2c3242;
+  font-size: 10px;
+  color: #9aa1af;
+  max-height: 130px;
+  overflow: hidden;
+}
+.tip-field-name {
+  color: #7bc47f;
+}
+.tip-field-type {
+  color: #6b7280;
+}
+.data-list {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+}
+.data-list li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 12px;
+  min-width: 0;
+}
+.data-list li:hover {
+  background: #1d2230;
+}
+.data-list li.active {
+  background: #1c2a1f;
+  outline: 1px solid #3f6b4a;
+}
+.data-icon {
+  color: #7bc47f;
+  flex-shrink: 0;
+}
+.data-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.data-usage {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #7bc47f;
+  background: #1c2a1f;
+  border-radius: 8px;
+  padding: 1px 7px;
+}
+.data-fields-hint {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #565d6d;
+}
+.data-hint {
+  border-top: 1px solid #262b38;
+}
+
 /* ---------- 顶栏响应式:窄屏先收缩搜索框,再隐藏统计信息 ---------- */
 @media (max-width: 1440px) {
   .search-box {

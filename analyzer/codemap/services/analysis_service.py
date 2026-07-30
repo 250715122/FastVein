@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import store
+from ..model import SCHEMA_VERSION
 from ..python_analyzer import analyze_python_project
 from .state import BASE_DIR, DATA_DIR, JAVA_JAR, save_current
 
@@ -222,9 +223,11 @@ def run_analysis(
     lang = detect_language(root)
     pid = store.slugify(root.name, str(root))
     old = store.load_project(pid)
+    # 旧 schema 缓存不可复用/不可增量,自动全量重建
+    schema_ok = bool(old and old.get("schema_version") == SCHEMA_VERSION)
 
     # 增量快路径:指纹未变则直接复用
-    if old and incremental and not force:
+    if old and schema_ok and incremental and not force:
         stale = store.check_staleness(old)
         if not stale["stale"]:
             save_current(old, pid)
@@ -242,7 +245,8 @@ def run_analysis(
         if on_progress:
             on_progress("收集 Java classpath…", None)
         cp = build_java_classpath(root, classpath)
-        old_json = store.project_path(pid) if (old and incremental and not force) else None
+        can_inc = old is not None and schema_ok and incremental and not force
+        old_json = store.project_path(pid) if can_inc else None
         data = run_java_analyzer(root, cp, old_json=old_json, on_progress=on_progress)
         incremental_used = old_json is not None
         data["file_hashes"] = store.compute_file_hashes(root, "java")

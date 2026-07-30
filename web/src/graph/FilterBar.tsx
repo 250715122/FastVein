@@ -60,6 +60,13 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
         >
           调用链
         </button>
+        <button
+          className={`btn${mode === "data" ? " active" : ""}`}
+          onClick={() => onMode("data")}
+          title="核心数据对象与其创建/读取关系"
+        >
+          数据视图
+        </button>
       </div>
 
       {mode === "callchain" && (

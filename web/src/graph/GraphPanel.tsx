@@ -58,12 +58,15 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const drillable = n.children.length > 0;
   const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
   const tierCls = data.coreTier ? ` core-${data.coreTier}` : "";
+  const isData = n.role === "data";
   return (
-    <div className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}${tierCls}`}>
+    <div
+      className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}${tierCls}${isData ? " role-data" : ""}`}
+    >
       {data.pulseSeq != null && <span key={data.pulseSeq} className="pulse-ring" />}
       <Handle type="target" position={Position.Top} className="port" />
       <div className="node-head">
-        <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
+        <span className={`node-icon kind-${n.kind}`}>{isData ? "◈" : kindIcon(n.kind)}</span>
         <span className="node-name">{n.name}</span>
       </div>
       <div className="node-sub">
@@ -91,6 +94,17 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
         </div>
         {n.signature && <code className="tip-sig">{n.signature}</code>}
         {docLines && <p className="tip-doc">{docLines}</p>}
+        {isData && n.fields && n.fields.length > 0 && (
+          <div className="tip-fields">
+            {n.fields.slice(0, 8).map((f) => (
+              <div key={f.name}>
+                <span className="tip-field-name">{f.name}</span>
+                {f.type && <span className="tip-field-type">: {f.type}</span>}
+              </div>
+            ))}
+            {n.fields.length > 8 && <div>… 共 {n.fields.length} 个字段</div>}
+          </div>
+        )}
         {data.coreScore != null && (
           <div className="tip-core">
             核心度 {Math.round(data.coreScore * 100)}%
@@ -276,20 +290,30 @@ function InnerGraph(props: GraphPanelProps) {
     () =>
       levelEdges.map((e, i) => {
         const st = EDGE_STYLE[e.type];
+        // 数据视图:创建 = 绿色实线,读取 = 灰蓝虚线
+        const stroke =
+          e.dataRel === "create" ? "#7bc47f" : e.dataRel === "read" ? "#8a9db8" : st.stroke;
+        const dash = e.dataRel === "read" ? "6 4" : e.dataRel === "create" ? undefined : st.dash;
         return {
           id: `e${i}`,
           source: e.source,
           target: e.target,
-          label: !dense && e.type === "call" && e.weight > 1 ? `${e.weight}` : undefined,
+          label: dense
+            ? undefined
+            : e.dataRel
+              ? `${e.dataRel === "create" ? "创建" : "读取"}${e.weight > 1 ? ` x${e.weight}` : ""}`
+              : e.type === "call" && e.weight > 1
+                ? `${e.weight}`
+                : undefined,
           style: {
-            stroke: st.stroke,
-            strokeDasharray: e.confidence === "heuristic" ? "2 3" : st.dash,
+            stroke,
+            strokeDasharray: e.confidence === "heuristic" && !e.dataRel ? "2 3" : dash,
             strokeWidth: Math.min(1 + Math.log2(e.weight + 1), 2.5),
-            opacity: e.confidence === "heuristic" ? 0.65 : 1,
+            opacity: e.confidence === "heuristic" && !e.dataRel ? 0.65 : 1,
           },
           labelStyle: { fill: "#9aa1af", fontSize: 10 },
           labelBgStyle: { fill: "#151821", fillOpacity: 0.85 },
-          markerEnd: { type: MarkerType.ArrowClosed, color: st.stroke, width: 14, height: 14 },
+          markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 },
           animated: false,
           title: e.confidence === "heuristic" ? "启发式边(置信度较低)" : undefined,
         };

@@ -1,5 +1,10 @@
 export type NodeKind = "project" | "package" | "module" | "class" | "function";
 
+export interface NodeField {
+  name: string;
+  type?: string;
+}
+
 export interface TreeNode {
   id: string;
   kind: NodeKind;
@@ -9,6 +14,10 @@ export interface TreeNode {
   end_line?: number;
   signature?: string;
   docstring?: string;
+  /** v4:"data" 表示核心数据对象(dataclass/Entity/interface 等) */
+  role?: "data" | null;
+  /** v4:数据对象的字段清单 */
+  fields?: NodeField[] | null;
   children: TreeNode[];
 }
 
@@ -23,6 +32,8 @@ export interface RawEdge {
   confidence?: EdgeConfidence;
   /** 调用点行号(source 所在文件内,schema v3 起,call 边才有) */
   lines?: number[] | null;
+  /** v4:框架隐形边标注 di|task|event|mq(普通边为空) */
+  via?: string | null;
 }
 
 export interface PositionEntry {
@@ -137,7 +148,7 @@ export interface Staleness {
   added_count?: number;
 }
 
-export type ViewMode = "structure" | "callchain" | "path";
+export type ViewMode = "structure" | "callchain" | "path" | "data";
 
 /** 调用链方向:out=它调用谁(下游), in=谁调用它(上游), both=双向 */
 export type ChainDirection = "out" | "in" | "both";

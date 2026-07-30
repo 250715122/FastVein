@@ -105,7 +105,7 @@ def test_entrypoints_detected(sample_analysis):
 
 def test_stats_consistent(sample_analysis):
     stats = sample_analysis["project"]["stats"]
-    assert stats["files"] == 5
+    assert stats["files"] == 6
     # stats.nodes 不包含根节点(分析器既有惯例)
     assert stats["nodes"] == len(_node_ids(sample_analysis["tree"])) - 1
     assert stats["edges"] == len(sample_analysis["edges"])

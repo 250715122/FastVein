@@ -135,6 +135,39 @@ function signatureOf(sf, node) {
   return text.length > 200 ? text.slice(0, 200) + "…" : text;
 }
 
+const MAX_NODE_FIELDS = 40;
+
+/**
+ * 数据对象识别(schema v4):导出的 interface(≥2 个属性)或
+ * 字段型 class(全是属性,无业务方法)。返回字段清单或 null。
+ */
+function detectDataObject(stmt, sf) {
+  const fields = [];
+  const isExported = stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  const typeText = (m) => (m.type ? m.type.getText(sf).replace(/\s+/g, " ").slice(0, 80) : "");
+  if (ts.isInterfaceDeclaration(stmt)) {
+    for (const m of stmt.members) {
+      if (ts.isPropertySignature(m) && m.name && ts.isIdentifier(m.name)) {
+        fields.push({ name: m.name.text, type: typeText(m) });
+      }
+    }
+    return isExported && fields.length >= 2 ? fields : null;
+  }
+  if (ts.isClassDeclaration(stmt)) {
+    let hasRealMethod = false;
+    for (const m of stmt.members) {
+      if (ts.isPropertyDeclaration(m) && m.name && ts.isIdentifier(m.name)) {
+        fields.push({ name: m.name.text, type: typeText(m) });
+      } else if (ts.isMethodDeclaration(m)) {
+        const n = m.name && ts.isIdentifier(m.name) ? m.name.text : "";
+        if (!/^(get|set|is|with|equals|toString|toJSON)/.test(n)) hasRealMethod = true;
+      }
+    }
+    return !hasRealMethod && fields.length >= 2 ? fields : null;
+  }
+  return null;
+}
+
 /** 顶层可调用:function 声明 / const x = (箭头|函数表达式) */
 function callableOfStatement(stmt) {
   if (ts.isFunctionDeclaration(stmt) && stmt.name) return { name: stmt.name.text, fn: stmt, decl: stmt };
@@ -196,6 +229,11 @@ function collectFile(sf) {
       const name = stmt.name ? stmt.name.text : "default";
       const cid = `${fileRel}::${name}`;
       const classNode = addNode(modNode, cid, "class", name, stmt, null, jsDocOf(stmt));
+      const dataFields = detectDataObject(stmt, sf);
+      if (dataFields) {
+        classNode.role = "data";
+        classNode.fields = dataFields.slice(0, MAX_NODE_FIELDS);
+      }
       if (ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)) {
         for (const member of stmt.members) {
           const isMethod =
@@ -426,7 +464,7 @@ const edgeList = [...edges.values()].sort(
 entrypoints.sort((a, b) => (a.kind + a.path + a.node).localeCompare(b.kind + b.path + b.node));
 
 const result = {
-  schema_version: 3,
+  schema_version: 4,
   project: {
     name: path.basename(ROOT),
     root: ROOT,

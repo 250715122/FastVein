@@ -49,6 +49,8 @@ public class Main {
         String id, kind, name, path;
         Integer start_line, end_line;
         String signature, docstring;
+        String role;                       // v4: "data" = 核心数据对象
+        List<Map<String, String>> fields;  // v4: 数据对象字段清单 [{name, type}]
         List<NodeDto> children = new ArrayList<>();
 
         NodeDto(String id, String kind, String name, String path) {
@@ -60,10 +62,12 @@ public class Main {
         String source, target, type;
         int weight = 1;
         List<Integer> lines;  // 调用点行号(去重升序,上限 MAX_EDGE_LINES),无则不输出
+        String via;           // v4: 框架隐形边标注 di|task|event|mq
         EdgeDto(String s, String t, String ty) { source = s; target = t; type = ty; }
     }
 
     static final int MAX_EDGE_LINES = 20;
+    static final int MAX_NODE_FIELDS = 40;
 
     static class PosEntry {
         int start, end;
@@ -241,7 +245,7 @@ public class Main {
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schema_version", 3);
+        result.put("schema_version", 4);
         Map<String, Object> project = new LinkedHashMap<>();
         project.put("name", root.getFileName().toString());
         project.put("root", root.toString());
@@ -428,6 +432,7 @@ public class Main {
         td.getRange().ifPresent(r -> { node.start_line = r.begin.line; node.end_line = r.end.line; });
         node.docstring = td.getJavadocComment()
                 .map(c -> c.getContent().replaceAll("(?m)^\\s*\\*\\s?", "").trim()).orElse(null);
+        detectDataObject(td, node);
         parent.children.add(node);
         allNodeIds.add(id);
         nodeCount++;
@@ -448,6 +453,64 @@ public class Main {
             } else if (member instanceof CallableDeclaration<?> callable) {
                 collectCallable(relPath, qual, callable, node, index, basePath);
             }
+        }
+    }
+
+    // ---------- 数据对象识别(schema v4) ----------
+
+    static final Set<String> DATA_ANNOTATIONS = Set.of(
+            "Entity", "Table", "Document", "Embeddable", "MappedSuperclass", "Value", "Data");
+    static final Set<String> ACCESSOR_PREFIXES = Set.of("get", "set", "is", "with");
+    static final Set<String> POJO_ALLOWED_METHODS = Set.of(
+            "equals", "hashCode", "toString", "builder", "canEqual", "compareTo", "clone");
+
+    /**
+     * 判断类型是否为核心数据对象并提取字段:
+     * record / JPA·Lombok 注解(@Entity/@Data 等)为强信号;
+     * 否则按 POJO 启发式:至少 2 个实例字段,且所有方法都是访问器或 equals/hashCode 类。
+     */
+    void detectDataObject(TypeDeclaration<?> td, NodeDto node) {
+        List<Map<String, String>> fields = new ArrayList<>();
+        if (td instanceof RecordDeclaration rd) {
+            rd.getParameters().forEach(p -> {
+                if (fields.size() < MAX_NODE_FIELDS) {
+                    fields.add(Map.of("name", p.getNameAsString(), "type", p.getTypeAsString()));
+                }
+            });
+            node.role = "data";
+            node.fields = fields;
+            return;
+        }
+        if (!(td instanceof ClassOrInterfaceDeclaration cls) || cls.isInterface()) return;
+
+        for (FieldDeclaration fd : cls.getFields()) {
+            if (fd.isStatic()) continue;
+            fd.getVariables().forEach(v -> {
+                if (fields.size() < MAX_NODE_FIELDS) {
+                    fields.add(Map.of("name", v.getNameAsString(), "type", v.getTypeAsString()));
+                }
+            });
+        }
+
+        boolean annotated = cls.getAnnotations().stream()
+                .anyMatch(a -> DATA_ANNOTATIONS.contains(a.getNameAsString()));
+        if (annotated && !fields.isEmpty()) {
+            node.role = "data";
+            node.fields = fields;
+            return;
+        }
+
+        // POJO 启发式
+        if (fields.size() < 2) return;
+        List<MethodDeclaration> methods = cls.getMethods();
+        boolean allAccessors = methods.stream().allMatch(m -> {
+            String n = m.getNameAsString();
+            if (POJO_ALLOWED_METHODS.contains(n)) return true;
+            return ACCESSOR_PREFIXES.stream().anyMatch(p -> n.startsWith(p) && n.length() > p.length());
+        });
+        if (allAccessors) {
+            node.role = "data";
+            node.fields = fields;
         }
     }
 

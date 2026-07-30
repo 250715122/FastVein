@@ -47,6 +47,8 @@ export interface AggEdge {
   confidence?: RawEdge["confidence"];
   /** 构成这条聚合边的叶子级原始边(点边看明细用) */
   leaves: RawEdge[];
+  /** 数据视图专用:该边对数据对象是"创建"还是"读取" */
+  dataRel?: "create" | "read";
 }
 
 const NOISE_RE =
@@ -295,6 +297,114 @@ export function findPath(
     leaves: [e],
   }));
   return { nodes, edges, direction };
+}
+
+// ---------- 数据视图:核心数据对象及其创建/读取关系(schema v4) ----------
+
+export interface DataObjectInfo {
+  node: TreeNode;
+  /** 使用度:指向该对象(含其成员)的边数 */
+  usage: number;
+}
+
+/** 项目内全部数据对象(排除 test/docs 下的),按使用度降序 */
+export function listDataObjects(analysis: Analysis, idx: TreeIndex): DataObjectInfo[] {
+  const dataNodes = [...idx.nodeMap.values()].filter((n) => n.role === "data" && !isNoiseNode(n));
+  if (dataNodes.length === 0) return [];
+  // target -> 所属数据对象(自身或最近的 data 祖先)
+  const ownerOf = (id: string): string | null => {
+    let cur: string | undefined = id;
+    while (cur !== undefined) {
+      const n = idx.nodeMap.get(cur);
+      if (n?.role === "data") return cur;
+      cur = idx.parentMap.get(cur);
+    }
+    return null;
+  };
+  const usage = new Map<string, number>();
+  for (const e of analysis.edges) {
+    const owner = ownerOf(e.target);
+    if (!owner || ownerOf(e.source)) continue;
+    const sn = idx.nodeMap.get(e.source);
+    if (!sn || isNoiseNode(sn)) continue; // 测试代码的引用不计入使用度
+    usage.set(owner, (usage.get(owner) ?? 0) + e.weight);
+  }
+  return dataNodes
+    .map((node) => ({ node, usage: usage.get(node.id) ?? 0 }))
+    .sort((a, b) => b.usage - a.usage || a.node.name.localeCompare(b.node.name));
+}
+
+const DATA_STAR_MAX_NEIGHBORS = 30;
+
+/**
+ * 数据对象星形图:中心是数据对象,周围是创建它(调用类本身/构造器)
+ * 与读取它(调用成员方法/import 引用)的节点。
+ */
+export function buildDataStar(
+  analysis: Analysis,
+  idx: TreeIndex,
+  dataId: string,
+): { nodes: TreeNode[]; edges: AggEdge[] } {
+  const center = idx.nodeMap.get(dataId);
+  if (!center) return { nodes: [], edges: [] };
+  const memberIds = new Set<string>();
+  const walk = (n: TreeNode) => {
+    memberIds.add(n.id);
+    n.children.forEach(walk);
+  };
+  walk(center);
+  const ctorNames = new Set([center.name, "__init__", "<init>", "constructor"]);
+
+  // source 节点 -> {create 权重, read 权重, 原始边}
+  const bySource = new Map<string, { create: number; read: number; leaves: RawEdge[] }>();
+  for (const e of analysis.edges) {
+    if (!memberIds.has(e.target) || memberIds.has(e.source)) continue;
+    const sn = idx.nodeMap.get(e.source);
+    if (!sn || isNoiseNode(sn)) continue;
+    let entry = bySource.get(e.source);
+    if (!entry) {
+      entry = { create: 0, read: 0, leaves: [] };
+      bySource.set(e.source, entry);
+    }
+    const targetNode = idx.nodeMap.get(e.target);
+    const isCreate =
+      e.type === "call" && (e.target === dataId || ctorNames.has(targetNode?.name ?? ""));
+    if (isCreate) entry.create += e.weight;
+    else entry.read += e.weight;
+    entry.leaves.push(e);
+  }
+
+  const ranked = [...bySource.entries()]
+    .sort((a, b) => b[1].create + b[1].read - (a[1].create + a[1].read))
+    .slice(0, DATA_STAR_MAX_NEIGHBORS);
+
+  const nodes: TreeNode[] = [center];
+  const edges: AggEdge[] = [];
+  for (const [srcId, info] of ranked) {
+    const sn = idx.nodeMap.get(srcId)!;
+    nodes.push(sn);
+    if (info.create > 0) {
+      edges.push({
+        source: srcId,
+        target: dataId,
+        type: "call",
+        weight: info.create,
+        leaves: info.leaves.filter((l) => l.type === "call"),
+        dataRel: "create",
+      });
+    }
+    if (info.read > 0) {
+      edges.push({
+        source: srcId,
+        target: dataId,
+        type: "call",
+        weight: info.read,
+        leaves: info.leaves,
+        dataRel: "read",
+      });
+    }
+  }
+  return { nodes, edges };
 }
 
 // ---------- 场景走读:从入口沿 call 边生成"有顺序的阅读路线" ----------
@@ -578,6 +688,11 @@ export function computeView(
   const none = new Map<string, TreeNode[]>();
   // path 模式由 App 层直接用 findPath 的结果渲染,不走 computeView
   if (mode === "path") return { nodes: [], edges: [], expandedChildren: none };
+  if (mode === "data") {
+    if (!selectedId || idx.nodeMap.get(selectedId)?.role !== "data")
+      return { nodes: [], edges: [], expandedChildren: none };
+    return { ...buildDataStar(analysis, idx, selectedId), expandedChildren: none };
+  }
   if (mode === "callchain") {
     if (!selectedId) return { nodes: [], edges: [], expandedChildren: none };
     return {
