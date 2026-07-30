@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { kindIcon, kindLabel, pathFromRoot, searchNodes } from "../model";
 import { useAppStore } from "../store/appStore";
 import type { TreeNode } from "../types";
@@ -46,6 +46,39 @@ export default function TopBar() {
       .filter((g) => g.nodes.length > 0);
   }, [idx, query, recentNodeIds]);
 
+  // 键盘导航:↑↓ 在展平的命中列表里移动,Enter 跳转,Esc 清空
+  const flatHits = useMemo(() => searchGroups.flatMap((g) => g.nodes), [searchGroups]);
+  const [activeIdx, setActiveIdx] = useState(-1);
+  const activeId = activeIdx >= 0 ? flatHits[activeIdx]?.id : undefined;
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (flatHits.length === 0) {
+      if (e.key === "Escape") setQuery("");
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.min(i + 1, flatHits.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveIdx((i) => Math.max(i - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const target = flatHits[activeIdx] ?? flatHits[0];
+      if (target) gotoNode(target);
+      setActiveIdx(-1);
+    } else if (e.key === "Escape") {
+      setQuery("");
+      setActiveIdx(-1);
+    }
+  };
+
+  // 深层级面包屑折叠成 首层 / … / 最后两层,点 … 展开当前层完整路径
+  const [crumbsExpandKey, setCrumbsExpandKey] = useState("");
+  const crumbs: (TreeNode | null)[] =
+    breadcrumb.length > 4 && crumbsExpandKey !== focusId
+      ? [breadcrumb[0], null, ...breadcrumb.slice(-2)]
+      : breadcrumb;
+
   if (!analysis) return null;
   const selectedNode = selectedId ? idx?.nodeMap.get(selectedId) : null;
 
@@ -90,15 +123,26 @@ export default function TopBar() {
 
       {mode === "structure" && (
         <nav className="breadcrumb">
-          {breadcrumb.map((n, i) => (
-            <span key={n.id}>
+          {crumbs.map((n, i) => (
+            <span key={n ? n.id : "crumb-more"}>
               {i > 0 && <span className="crumb-sep">/</span>}
-              <button
-                className={`crumb${n.id === focusId ? " current" : ""}`}
-                onClick={() => setFocusId(n.id)}
-              >
-                {n.name}
-              </button>
+              {n ? (
+                <button
+                  className={`crumb${n.id === focusId ? " current" : ""}`}
+                  onClick={() => setFocusId(n.id)}
+                  title={n.name}
+                >
+                  {n.name}
+                </button>
+              ) : (
+                <button
+                  className="crumb crumb-more"
+                  title="展开完整路径"
+                  onClick={() => setCrumbsExpandKey(focusId)}
+                >
+                  …
+                </button>
+              )}
             </span>
           ))}
         </nav>
@@ -116,7 +160,11 @@ export default function TopBar() {
         <input
           placeholder="搜索类 / 函数 / 模块…"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveIdx(-1);
+          }}
+          onKeyDown={onSearchKeyDown}
         />
         {searchGroups.length > 0 && (
           <ul className="search-results">
@@ -125,7 +173,16 @@ export default function TopBar() {
                 <div className="sr-group-head">{kindLabel(g.kind)}</div>
                 <ul>
                   {g.nodes.map((n) => (
-                    <li key={n.id} onMouseDown={() => gotoNode(n)}>
+                    <li
+                      key={n.id}
+                      className={n.id === activeId ? "active" : undefined}
+                      ref={
+                        n.id === activeId
+                          ? (el) => el?.scrollIntoView({ block: "nearest" })
+                          : undefined
+                      }
+                      onMouseDown={() => gotoNode(n)}
+                    >
                       <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
                       <span className="sr-name">{n.name}</span>
                       <span className="sr-path">{n.id}</span>

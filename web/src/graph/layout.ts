@@ -90,8 +90,7 @@ export async function layoutLevel(
       "elk.layered.spacing.nodeNodeBetweenLayers": "70",
       "elk.spacing.nodeNode": "40",
       // 大图降级:NETWORK_SIMPLEX 质量最好但代价高,超阈值换快速策略
-      "elk.layered.nodePlacement.strategy":
-        nodes.length > 300 ? "SIMPLE" : "NETWORK_SIMPLEX",
+      "elk.layered.nodePlacement.strategy": nodes.length > 300 ? "SIMPLE" : "NETWORK_SIMPLEX",
     },
     children: nodes.map((n) => ({ id: n.id, ...(groupSizes.get(n.id) ?? nodeSize(n)) })),
     edges: topEdges.map((e, i) => ({

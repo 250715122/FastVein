@@ -12,6 +12,7 @@ import {
 } from "../api";
 import {
   DEFAULT_FILTERS,
+  decodeFilters,
   fileOfNode,
   findNodeAtLine,
   indexTree,
@@ -65,6 +66,26 @@ export interface CtxMenuState {
 const MAX_RECENT_FILES = 8;
 const MAX_RECENT_NODES = 20;
 
+// ---- 布局偏好持久化(localStorage,读失败一律回退默认) ----
+
+function loadSavedFilters(): GraphFilters {
+  try {
+    const raw = localStorage.getItem("codemap.filters");
+    if (!raw) return DEFAULT_FILTERS;
+    return { ...DEFAULT_FILTERS, ...(JSON.parse(raw) as Partial<GraphFilters>) };
+  } catch {
+    return DEFAULT_FILTERS;
+  }
+}
+
+function loadSavedSidebar(): boolean {
+  try {
+    return localStorage.getItem("codemap.sidebarOpen") === "1";
+  } catch {
+    return false;
+  }
+}
+
 interface AppState {
   analysis: Analysis | null;
   idx: TreeIndex | null;
@@ -110,6 +131,8 @@ interface AppState {
   /** 路径查询的起点/终点节点 id */
   pathFrom: string | null;
   pathTo: string | null;
+  /** 跳转落点脉冲:目标节点 id + 触发序号(动画重放用) */
+  pulse: { id: string; seq: number } | null;
 
   // --- actions ---
   init: () => Promise<void>;
@@ -151,6 +174,8 @@ interface AppState {
   openFilePath: (path: string) => Promise<void>;
   setPathFrom: (id: string) => void;
   runPathTo: (id: string) => void;
+  /** 一步到位查路径(Shift+点击) */
+  pathBetween: (fromId: string, toId: string) => void;
   swapPath: () => void;
   exitPath: () => void;
   /** 从 URL hash 恢复视图状态(首次加载用) */
@@ -194,6 +219,16 @@ export const useAppStore = create<AppState>((set, get) => {
     }));
   };
 
+  /** 跳转落点脉冲一次,动画播完自动清理 */
+  let pulseCounter = 0;
+  const firePulse = (id: string) => {
+    const seq = ++pulseCounter;
+    set({ pulse: { id, seq } });
+    setTimeout(() => {
+      if (get().pulse?.seq === seq) set({ pulse: null });
+    }, 1800);
+  };
+
   return {
     analysis: null,
     idx: null,
@@ -206,7 +241,7 @@ export const useAppStore = create<AppState>((set, get) => {
     highlight: null,
 
     mode: "structure",
-    filters: DEFAULT_FILTERS,
+    filters: loadSavedFilters(),
     query: "",
     expandedIds: [],
 
@@ -225,13 +260,14 @@ export const useAppStore = create<AppState>((set, get) => {
     healthLoading: false,
     healthError: null,
 
-    sidebarOpen: false,
+    sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
     edgeDetail: null,
     recentFiles: [],
     recentNodeIds: [],
     pathFrom: null,
     pathTo: null,
+    pulse: null,
 
     init: async () => {
       try {
@@ -254,10 +290,23 @@ export const useAppStore = create<AppState>((set, get) => {
       const m = params.get("m");
       const f = params.get("f");
       const s = params.get("s");
+      const flt = params.get("flt");
+      const pf = params.get("pf");
+      const pt = params.get("pt");
       const patch: Partial<AppState> = {};
       if (m === "structure" || m === "callchain") patch.mode = m;
       if (f && idx.nodeMap.has(f)) patch.focusId = f;
       if (s && idx.nodeMap.has(s)) patch.selectedId = s;
+      if (flt) {
+        // URL 里的过滤器只影响本次会话,不覆盖 localStorage 偏好
+        const decoded = decodeFilters(flt);
+        if (decoded) patch.filters = decoded;
+      }
+      if (pf && pt && pf !== pt && idx.nodeMap.has(pf) && idx.nodeMap.has(pt)) {
+        patch.pathFrom = pf;
+        patch.pathTo = pt;
+        patch.mode = "path";
+      }
       if (Object.keys(patch).length === 0) return;
       set(patch);
       if (patch.selectedId) {
@@ -277,7 +326,14 @@ export const useAppStore = create<AppState>((set, get) => {
       pushHistory();
       set({ mode });
     },
-    setFilters: (filters) => set({ filters }),
+    setFilters: (filters) => {
+      set({ filters });
+      try {
+        localStorage.setItem("codemap.filters", JSON.stringify(filters));
+      } catch {
+        /* 隐私模式等场景写入失败,忽略 */
+      }
+    },
     setFocusId: (focusId) => {
       if (focusId === get().focusId) return;
       pushHistory();
@@ -341,6 +397,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (parent) set({ focusId: parent });
       }
       set({ selectedId: nodeId });
+      firePulse(nodeId);
       if (node.start_line != null && node.end_line != null) {
         set({ highlight: { start: node.start_line, end: node.end_line } });
       }
@@ -359,6 +416,7 @@ export const useAppStore = create<AppState>((set, get) => {
         expandedIds: [],
       });
       touchRecentNode(node.id);
+      firePulse(node.id);
       void openNodeCode(node);
     },
 
@@ -468,7 +526,15 @@ export const useAppStore = create<AppState>((set, get) => {
       restore(snap);
     },
 
-    toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+    toggleSidebar: () => {
+      const next = !get().sidebarOpen;
+      set({ sidebarOpen: next });
+      try {
+        localStorage.setItem("codemap.sidebarOpen", next ? "1" : "0");
+      } catch {
+        /* 忽略写入失败 */
+      }
+    },
 
     openCtxMenu: (nodeId, x, y) => set({ ctxMenu: { nodeId, x, y } }),
     closeCtxMenu: () => set({ ctxMenu: null }),
@@ -504,6 +570,12 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!pathFrom || pathFrom === id) return;
       pushHistory();
       set({ pathTo: id, mode: "path" });
+    },
+
+    pathBetween: (fromId, toId) => {
+      if (fromId === toId) return;
+      pushHistory();
+      set({ pathFrom: fromId, pathTo: toId, mode: "path" });
     },
 
     swapPath: () => set((s) => ({ pathFrom: s.pathTo, pathTo: s.pathFrom })),

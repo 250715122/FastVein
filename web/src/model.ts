@@ -409,6 +409,36 @@ export const DEFAULT_FILTERS: GraphFilters = {
   chainDirection: "out",
 };
 
+// 过滤器 <-> URL hash 的紧凑编码:6 位开关 + 深度 + 方向,如 "110110-2-out"
+const FILTER_BOOL_KEYS = [
+  "hideNoise",
+  "showCall",
+  "showImport",
+  "showInherit",
+  "egoOnly",
+  "hideHeuristic",
+] as const;
+
+/** 与默认值一致时返回 null(URL 里省略该参数) */
+export function encodeFilters(f: GraphFilters): string | null {
+  const enc = (x: GraphFilters) =>
+    `${FILTER_BOOL_KEYS.map((k) => (x[k] ? "1" : "0")).join("")}-${x.callDepth}-${x.chainDirection}`;
+  const s = enc(f);
+  return s === enc(DEFAULT_FILTERS) ? null : s;
+}
+
+export function decodeFilters(s: string): GraphFilters | null {
+  const m = /^([01]{6})-(\d)-(out|in|both)$/.exec(s);
+  if (!m) return null;
+  const f = { ...DEFAULT_FILTERS };
+  FILTER_BOOL_KEYS.forEach((k, i) => {
+    f[k] = m[1][i] === "1";
+  });
+  f.callDepth = Math.min(6, Math.max(1, Number(m[2])));
+  f.chainDirection = m[3] as GraphFilters["chainDirection"];
+  return f;
+}
+
 export interface ViewResult {
   nodes: TreeNode[];
   edges: AggEdge[];

@@ -13,6 +13,15 @@ export default function EdgeDrawer() {
   if (!edge || !idx) return null;
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
   const fileOf = (id: string) => idx.nodeMap.get(id)?.path ?? null;
+  // 跳转时抽屉自动让路,避免盖住目标代码/图
+  const jumpNode = (id: string) => {
+    close();
+    gotoNodeId(id);
+  };
+  const jumpLine = (path: string, line: number) => {
+    close();
+    void openFileAtLine(path, line);
+  };
 
   return (
     <aside className="ai-drawer edge-drawer">
@@ -26,7 +35,8 @@ export default function EdgeDrawer() {
       </div>
       <div className="ai-body">
         <p className="edge-summary">
-          {TYPE_LABEL[edge.type] ?? edge.type} × {edge.weight},由 {edge.leaves.length} 对源码级关系构成
+          {TYPE_LABEL[edge.type] ?? edge.type} × {edge.weight},由 {edge.leaves.length}{" "}
+          对源码级关系构成
           {edge.confidence === "heuristic" && "(含启发式推断)"}
         </p>
         <ul className="edge-leaf-list">
@@ -35,11 +45,11 @@ export default function EdgeDrawer() {
             return (
               <li key={i}>
                 <div className="leaf-pair">
-                  <button className="leaf-node" onClick={() => gotoNodeId(l.source)} title={l.source}>
+                  <button className="leaf-node" onClick={() => jumpNode(l.source)} title={l.source}>
                     {nameOf(l.source)}
                   </button>
                   <span className="leaf-arrow">→</span>
-                  <button className="leaf-node" onClick={() => gotoNodeId(l.target)} title={l.target}>
+                  <button className="leaf-node" onClick={() => jumpNode(l.target)} title={l.target}>
                     {nameOf(l.target)}
                   </button>
                   {l.weight > 1 && <span className="leaf-weight">× {l.weight}</span>}
@@ -52,7 +62,7 @@ export default function EdgeDrawer() {
                       <button
                         key={ln}
                         className="btn mini"
-                        onClick={() => void openFileAtLine(srcFile, ln)}
+                        onClick={() => jumpLine(srcFile, ln)}
                         title={`${srcFile}:${ln}`}
                       >
                         L{ln}

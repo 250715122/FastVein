@@ -12,7 +12,7 @@ import TopBar from "./components/TopBar";
 import TreeSidebar from "./components/TreeSidebar";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
-import { computeView, findPath } from "./model";
+import { computeView, encodeFilters, findPath } from "./model";
 import { useAppStore } from "./store/appStore";
 import type { TreeNode } from "./types";
 
@@ -32,6 +32,7 @@ export default function App() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const pathFrom = useAppStore((s) => s.pathFrom);
   const pathTo = useAppStore((s) => s.pathTo);
+  const pulse = useAppStore((s) => s.pulse);
 
   const init = useAppStore((s) => s.init);
   const selectNode = useAppStore((s) => s.selectNode);
@@ -41,9 +42,22 @@ export default function App() {
   const openExplain = useAppStore((s) => s.openExplain);
   const openEdgeDetail = useAppStore((s) => s.openEdgeDetail);
   const openCtxMenu = useAppStore((s) => s.openCtxMenu);
+  const pathBetween = useAppStore((s) => s.pathBetween);
 
-  const [leftPct, setLeftPct] = useState(55);
+  const [leftPct, setLeftPct] = useState(() => {
+    const saved = Number(localStorage.getItem("codemap.leftPct"));
+    return Number.isFinite(saved) && saved >= 25 && saved <= 80 ? saved : 55;
+  });
   const dragging = useRef(false);
+
+  // 分栏比例记忆:下次打开保持用户习惯的布局
+  useEffect(() => {
+    try {
+      localStorage.setItem("codemap.leftPct", String(Math.round(leftPct)));
+    } catch {
+      /* 忽略写入失败 */
+    }
+  }, [leftPct]);
 
   useEffect(() => {
     void init();
@@ -100,16 +114,22 @@ export default function App() {
   const graphNodes = mode === "path" ? (pathResult?.nodes ?? []) : view.nodes;
   const graphEdges = mode === "path" ? (pathResult?.edges ?? []) : view.edges;
 
-  // 视图状态进 URL:刷新不丢位置,链接可直接分享
+  // 视图状态进 URL:刷新不丢位置,链接可直接分享(含过滤器与路径起终点)
   useEffect(() => {
     if (!analysis) return;
     const params = new URLSearchParams();
-    if (mode !== "structure") params.set("m", mode);
+    if (mode !== "structure" && mode !== "path") params.set("m", mode);
     if (focusId !== "root") params.set("f", focusId);
     if (selectedId) params.set("s", selectedId);
+    const flt = encodeFilters(filters);
+    if (flt) params.set("flt", flt);
+    if (mode === "path" && pathFrom && pathTo) {
+      params.set("pf", pathFrom);
+      params.set("pt", pathTo);
+    }
     const hash = params.toString();
     window.history.replaceState(null, "", hash ? `#${hash}` : window.location.pathname);
-  }, [analysis, mode, focusId, selectedId]);
+  }, [analysis, mode, focusId, selectedId, filters, pathFrom, pathTo]);
 
   if (loading) return <div className="center-page">加载中…</div>;
   if (error && !analysis) return <div className="center-page error">{error}</div>;
@@ -131,7 +151,11 @@ export default function App() {
             </div>
           ) : mode === "path" && !pathResult ? (
             <div className="code-empty">
-              <p>{pathTo ? "两点之间没有找到调用路径" : "右键另一个节点,选「路径查询:→ 此节点」"}</p>
+              <p>
+                {pathTo
+                  ? "两点之间没有找到调用路径"
+                  : "Shift+单击另一个节点直接查路径,或右键选「路径查询:→ 此节点」"}
+              </p>
             </div>
           ) : graphNodes.length === 0 ? (
             <div className="code-empty">
@@ -143,11 +167,15 @@ export default function App() {
               levelEdges={graphEdges}
               expandedChildren={view.expandedChildren}
               selectedId={selectedId}
+              pulse={pulse}
               onSelect={selectNode}
               onDrill={drillNode}
               onToggleExpand={toggleExpand}
               onEdgeClick={openEdgeDetail}
               onNodeContextMenu={(n, x, y) => openCtxMenu(n.id, x, y)}
+              onNodeShiftClick={(n) => {
+                if (selectedId && selectedId !== n.id) pathBetween(selectedId, n.id);
+              }}
             />
           )}
           <div className="legend">
@@ -164,7 +192,7 @@ export default function App() {
               <i className="line heuristic" /> 启发式
             </span>
             <span className="hint">
-              {mode === "callchain" ? "单击看代码" : "单击看代码 · 双击下钻"}
+              {mode === "callchain" ? "单击看代码" : "单击看代码 · 双击下钻 · Shift+单击查路径"}
             </span>
           </div>
         </div>

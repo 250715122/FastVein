@@ -42,7 +42,10 @@ function Row({ node, depth, expanded, toggle }: RowProps) {
           {kids.length > 0 && <span className="tree-count">{kids.length}</span>}
         </button>
       </div>
-      {open && kids.map((c) => <Row key={c.id} node={c} depth={depth + 1} expanded={expanded} toggle={toggle} />)}
+      {open &&
+        kids.map((c) => (
+          <Row key={c.id} node={c} depth={depth + 1} expanded={expanded} toggle={toggle} />
+        ))}
     </>
   );
 }

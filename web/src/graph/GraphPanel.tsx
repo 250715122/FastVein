@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Controls,
@@ -24,17 +24,23 @@ interface GraphPanelProps {
   levelEdges: AggEdge[];
   expandedChildren: Map<string, TreeNode[]>;
   selectedId: string | null;
+  /** 跳转落点脉冲:命中节点播放一次高亮动画 */
+  pulse?: { id: string; seq: number } | null;
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
   onToggleExpand: (node: TreeNode) => void;
   onEdgeClick?: (edge: AggEdge) => void;
   onNodeContextMenu?: (node: TreeNode, x: number, y: number) => void;
+  /** Shift+单击节点(快捷路径查询) */
+  onNodeShiftClick?: (node: TreeNode) => void;
 }
 
 interface CodeNodeData extends Record<string, unknown> {
   tree: TreeNode;
   selected: boolean;
   expandable: boolean;
+  /** 非 null 时渲染脉冲光环,seq 变化触发动画重放 */
+  pulseSeq: number | null;
   onToggleExpand?: (node: TreeNode) => void;
 }
 
@@ -44,6 +50,7 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
   return (
     <div className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}`}>
+      {data.pulseSeq != null && <span key={data.pulseSeq} className="pulse-ring" />}
       <Handle type="target" position={Position.Top} className="port" />
       <div className="node-head">
         <span className={`node-icon kind-${n.kind}`}>{kindIcon(n.kind)}</span>
@@ -125,14 +132,24 @@ function InnerGraph(props: GraphPanelProps) {
     levelEdges,
     expandedChildren,
     selectedId,
+    pulse,
     onSelect,
     onDrill,
     onToggleExpand,
     onEdgeClick,
     onNodeContextMenu,
+    onNodeShiftClick,
   } = props;
   const [layout, setLayout] = useState<LevelLayout>({ top: [], groups: new Map() });
   const { fitView } = useReactFlow();
+  // 双击防误触:单击延迟 250ms 生效,窗口内出现双击则取消单击
+  const clickTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (clickTimer.current != null) window.clearTimeout(clickTimer.current);
+    },
+    [],
+  );
 
   // 布局只随层级内容变化重算(异步 ELK);选中态由 useMemo 派生
   useEffect(() => {
@@ -175,6 +192,7 @@ function InnerGraph(props: GraphPanelProps) {
             tree: l.node,
             selected: l.node.id === selectedId,
             expandable: l.node.children.length > 0,
+            pulseSeq: pulse && pulse.id === l.node.id ? pulse.seq : null,
             onToggleExpand,
           } satisfies CodeNodeData,
         });
@@ -195,12 +213,13 @@ function InnerGraph(props: GraphPanelProps) {
             tree: k.node,
             selected: k.node.id === selectedId,
             expandable: false,
+            pulseSeq: pulse && pulse.id === k.node.id ? pulse.seq : null,
           } satisfies CodeNodeData,
         });
       }
     }
     return out;
-  }, [layout, selectedId, onToggleExpand]);
+  }, [layout, selectedId, pulse, onToggleExpand]);
 
   // 密集图降级:标签与小地图是大图渲染的主要开销
   const dense = levelNodes.length > 200 || levelEdges.length > 400;
@@ -235,8 +254,25 @@ function InnerGraph(props: GraphPanelProps) {
       nodes={flowNodes}
       edges={flowEdges}
       nodeTypes={nodeTypes}
-      onNodeClick={(_, n) => onSelect((n.data as CodeNodeData).tree)}
-      onNodeDoubleClick={(_, n) => onDrill((n.data as CodeNodeData).tree)}
+      onNodeClick={(e, n) => {
+        const tree = (n.data as CodeNodeData).tree;
+        if (clickTimer.current != null) window.clearTimeout(clickTimer.current);
+        if (e.shiftKey && onNodeShiftClick) {
+          onNodeShiftClick(tree);
+          return;
+        }
+        clickTimer.current = window.setTimeout(() => {
+          clickTimer.current = null;
+          onSelect(tree);
+        }, 250);
+      }}
+      onNodeDoubleClick={(_, n) => {
+        if (clickTimer.current != null) {
+          window.clearTimeout(clickTimer.current);
+          clickTimer.current = null;
+        }
+        onDrill((n.data as CodeNodeData).tree);
+      }}
       onNodeContextMenu={(e, n) => {
         e.preventDefault();
         // 阻断冒泡:React 会在本事件内同步挂上"点击任意处关闭"的 window 监听,
