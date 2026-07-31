@@ -21,6 +21,15 @@ export default function EdgeDrawer() {
   if (!edge || !idx) return null;
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
   const fileOf = (id: string) => idx.nodeMap.get(id)?.path ?? null;
+  // 方法的父路径:文件路径 + 外层类限定(id 去掉最后一段名字)
+  const parentOf = (id: string) => {
+    const sep = id.indexOf("::");
+    if (sep < 0) return "";
+    const file = id.slice(0, sep);
+    const qual = id.slice(sep + 2).split(".");
+    qual.pop();
+    return qual.length ? `${file}::${qual.join(".")}` : file;
+  };
   // 跳转时抽屉自动让路,避免盖住目标代码/图
   const jumpNode = (id: string) => {
     close();
@@ -55,11 +64,17 @@ export default function EdgeDrawer() {
               <li key={i}>
                 <div className="leaf-pair">
                   <button className="leaf-node" onClick={() => jumpNode(l.source)} title={l.source}>
-                    {nameOf(l.source)}
+                    <span className="leaf-name">{nameOf(l.source)}</span>
+                    {parentOf(l.source) && (
+                      <span className="leaf-parent">{parentOf(l.source)}</span>
+                    )}
                   </button>
                   <span className="leaf-arrow">→</span>
                   <button className="leaf-node" onClick={() => jumpNode(l.target)} title={l.target}>
-                    {nameOf(l.target)}
+                    <span className="leaf-name">{nameOf(l.target)}</span>
+                    {parentOf(l.target) && (
+                      <span className="leaf-parent">{parentOf(l.target)}</span>
+                    )}
                   </button>
                   {l.weight > 1 && <span className="leaf-weight">× {l.weight}</span>}
                   {l.via && (

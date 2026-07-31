@@ -674,7 +674,12 @@ export const useAppStore = create<AppState>((set, get) => {
       const rest = s.recentFiles.filter((p) => p !== path);
       if (s.file?.path === path) {
         set({ recentFiles: rest, file: null, highlight: null });
-        if (rest[0]) void get().openFilePath(rest[0]);
+        if (rest[0]) {
+          void get().openFilePath(rest[0]);
+        } else {
+          // 最后一个文件关掉:代码面板一并收起,图谱占满
+          get().setCodeCollapsed(true);
+        }
       } else {
         set({ recentFiles: rest });
       }
