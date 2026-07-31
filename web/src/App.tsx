@@ -52,20 +52,18 @@ export default function App() {
     const saved = Number(localStorage.getItem("codemap.leftPct"));
     return Number.isFinite(saved) && saved >= 15 && saved <= 92 ? saved : 55;
   });
-  const [codeCollapsed, setCodeCollapsed] = useState(
-    () => localStorage.getItem("codemap.codeCollapsed") === "1",
-  );
+  const codeCollapsed = useAppStore((s) => s.codeCollapsed);
+  const setCodeCollapsed = useAppStore((s) => s.setCodeCollapsed);
   const dragging = useRef(false);
 
-  // 分栏比例与代码区折叠状态记忆:下次打开保持用户习惯的布局
+  // 分栏比例记忆:下次打开保持用户习惯的布局
   useEffect(() => {
     try {
       localStorage.setItem("codemap.leftPct", String(Math.round(leftPct)));
-      localStorage.setItem("codemap.codeCollapsed", codeCollapsed ? "1" : "0");
     } catch {
       /* 忽略写入失败 */
     }
-  }, [leftPct, codeCollapsed]);
+  }, [leftPct]);
 
   useEffect(() => {
     void init();
@@ -230,13 +228,13 @@ export default function App() {
             dragging.current = true;
             document.body.style.cursor = "col-resize";
           }}
-          onDoubleClick={() => setCodeCollapsed((c) => !c)}
+          onDoubleClick={() => setCodeCollapsed(!codeCollapsed)}
         >
           <button
             className="split-toggle"
             title={codeCollapsed ? "展开代码区" : "收起代码区(双击分隔条同效)"}
             onMouseDown={(e) => e.stopPropagation()}
-            onClick={() => setCodeCollapsed((c) => !c)}
+            onClick={() => setCodeCollapsed(!codeCollapsed)}
           >
             {codeCollapsed ? "⟨" : "⟩"}
           </button>

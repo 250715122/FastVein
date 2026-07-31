@@ -134,6 +134,9 @@ interface AppState {
   /** 新项目导读向导当前步骤(-1=关闭,0..3) */
   tourStep: number;
 
+  /** 右侧代码区是否收起(持久化;双击带代码的节点会自动展开) */
+  codeCollapsed: boolean;
+
   /** 结构树侧栏是否展开 */
   sidebarOpen: boolean;
   /** 图上节点右键菜单(null=关闭) */
@@ -206,6 +209,8 @@ interface AppState {
   setWalkStep: (i: number) => void;
   /** 走读步骤联动:图选中 callee 并脉冲,代码跳到 caller 的调用行 */
   walkJump: (calleeId: string, callerPath: string | null, line: number | null) => void;
+
+  setCodeCollapsed: (v: boolean) => void;
 
   /** 打开导读向导(顶栏按钮或首次打开项目自动触发) */
   startTour: () => void;
@@ -301,6 +306,22 @@ export const useAppStore = create<AppState>((set, get) => {
     moduleNotes: {},
     annotating: false,
     tourStep: -1,
+    codeCollapsed: (() => {
+      try {
+        return localStorage.getItem("codemap.codeCollapsed") === "1";
+      } catch {
+        return false;
+      }
+    })(),
+
+    setCodeCollapsed: (v) => {
+      set({ codeCollapsed: v });
+      try {
+        localStorage.setItem("codemap.codeCollapsed", v ? "1" : "0");
+      } catch {
+        /* 忽略写入失败 */
+      }
+    },
 
     sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
@@ -435,16 +456,25 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     drillNode: (node) => {
-      const { mode, selectNode } = get();
+      const { mode, selectNode, setCodeCollapsed } = get();
+      // 双击带代码的节点 = 明确想看代码,收起的代码区自动弹出
+      const hasCode = Boolean(fileOfNode(node));
       if (mode === "callchain") {
         selectNode(node);
+        if (hasCode) setCodeCollapsed(false);
         return;
       }
       if (node.children.length > 0) {
         pushHistory();
         set({ focusId: node.id, selectedId: null, expandedIds: [] });
+        // 下钻进文件/类时,右侧同步展示该容器的源码
+        if (hasCode) {
+          setCodeCollapsed(false);
+          void get().openNodeCode(node);
+        }
       } else {
         selectNode(node);
+        if (hasCode) setCodeCollapsed(false);
       }
     },
 

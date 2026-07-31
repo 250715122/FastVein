@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  applyNodeChanges,
   Background,
   Controls,
   Handle,
@@ -211,7 +212,15 @@ function InnerGraph(props: GraphPanelProps) {
   const noteKey = Object.keys(moduleNotes).sort().join("|");
   const noteIds = useMemo(() => new Set(noteKey ? noteKey.split("|") : []), [noteKey]);
 
-  // 布局只随层级内容变化重算(异步 ELK);选中态由 useMemo 派生
+  // 布局只随"内容签名"变化重算:单击选中等操作会产生新数组引用但内容不变,
+  // 若按引用触发会白跑一次 ELK,还会把用户手动拖动的节点位置冲掉
+  const layoutKey = useMemo(() => {
+    const nk = levelNodes.map((n) => n.id).join(",");
+    const ek = levelEdges.map((e) => `${e.source}>${e.target}:${e.type}`).join(",");
+    const xk = [...expandedChildren.keys()].join(",");
+    return `${nk}|${ek}|${xk}|${noteKey}`;
+  }, [levelNodes, levelEdges, expandedChildren, noteKey]);
+
   useEffect(() => {
     let cancelled = false;
     layoutLevel(levelNodes, levelEdges, expandedChildren, noteIds).then((laid) => {
@@ -222,7 +231,9 @@ function InnerGraph(props: GraphPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [levelNodes, levelEdges, expandedChildren, noteIds, fitView]);
+    // 依赖内容签名而非数组引用,闭包里的数组与签名同源,内容一致
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutKey, fitView]);
 
   // 核心度分层(相对当前层):前 20% = hi(亮边框+粗名字),前 50% = mid
   const coreTiers = useMemo(() => {
@@ -305,6 +316,27 @@ function InnerGraph(props: GraphPanelProps) {
     return out;
   }, [layout, selectedId, pulse, coreness, coreTiers, onToggleExpand]);
 
+  // 受控 nodes 无法响应拖动:镜像到本地 state,由 applyNodeChanges 应用拖动位移。
+  // flowNodes 因选中/脉冲等重建但 layout 未变时,保留用户手动拖出的位置;
+  // layout 真正重算(下钻/过滤/展开)才整体归位。"渲染期间调整 state"为官方推荐模式。
+  const [rfState, setRfState] = useState<{
+    src: FlowNode[];
+    srcLayout: LevelLayout;
+    nodes: FlowNode[];
+  }>({ src: [], srcLayout: layout, nodes: [] });
+  if (rfState.src !== flowNodes) {
+    const prevPos =
+      rfState.srcLayout === layout ? new Map(rfState.nodes.map((n) => [n.id, n.position])) : null;
+    const merged = prevPos
+      ? flowNodes.map((n) => {
+          const p = prevPos.get(n.id);
+          return p ? { ...n, position: p } : n;
+        })
+      : flowNodes;
+    setRfState({ src: flowNodes, srcLayout: layout, nodes: merged });
+  }
+  const rfNodes = rfState.nodes;
+
   // 密集图降级:标签与小地图是大图渲染的主要开销
   const dense = levelNodes.length > 200 || levelEdges.length > 400;
 
@@ -362,9 +394,12 @@ function InnerGraph(props: GraphPanelProps) {
 
   return (
     <ReactFlow
-      nodes={flowNodes}
+      nodes={rfNodes}
       edges={flowEdges}
       nodeTypes={nodeTypes}
+      onNodesChange={(changes) =>
+        setRfState((s) => ({ ...s, nodes: applyNodeChanges(changes, s.nodes) }))
+      }
       onNodeClick={(e, n) => {
         const tree = (n.data as CodeNodeData).tree;
         if (clickTimer.current != null) window.clearTimeout(clickTimer.current);
