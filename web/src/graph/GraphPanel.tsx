@@ -175,10 +175,14 @@ function GroupNode({ data }: NodeProps<FlowNode<GroupNodeData>>) {
 
 const nodeTypes = { code: CodeNode, codeGroup: GroupNode };
 
-const EDGE_STYLE: Record<EdgeType, { stroke: string; dash?: string }> = {
+// 三重编码拉开区分度:颜色 + 线型 + 箭头形状(open=开放箭头,UML 惯例用于继承)
+const EDGE_STYLE: Record<
+  EdgeType,
+  { stroke: string; dash?: string; width?: number; open?: boolean }
+> = {
   call: { stroke: "#5b8def" },
-  import: { stroke: "#8a8f9d", dash: "6 4" },
-  inherit: { stroke: "#c678dd" },
+  import: { stroke: "#8a8f9d", dash: "8 5", open: true },
+  inherit: { stroke: "#c678dd", width: 0.5, open: true },
 };
 
 function InnerGraph(props: GraphPanelProps) {
@@ -353,13 +357,14 @@ function InnerGraph(props: GraphPanelProps) {
               : e.via
                 ? "#e5a37b"
                 : st.stroke;
+        // 框架边用点划线,与启发式的细密点线区分
         const dash =
           e.dataRel === "read"
             ? "6 4"
             : e.dataRel === "create"
               ? undefined
               : e.via
-                ? "2 4"
+                ? "10 4 2 4"
                 : st.dash;
         return {
           id: `e${i}`,
@@ -375,12 +380,17 @@ function InnerGraph(props: GraphPanelProps) {
           style: {
             stroke,
             strokeDasharray: e.confidence === "heuristic" && !e.dataRel && !e.via ? "2 3" : dash,
-            strokeWidth: Math.min(1 + Math.log2(e.weight + 1), 2.5),
+            strokeWidth: Math.min(1 + (st.width ?? 0) + Math.log2(e.weight + 1), 3),
             opacity: e.confidence === "heuristic" && !e.dataRel && !e.via ? 0.65 : 1,
           },
           labelStyle: { fill: "#9aa1af", fontSize: 10 },
           labelBgStyle: { fill: "#151821", fillOpacity: 0.85 },
-          markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 },
+          markerEnd: {
+            type: st.open && !e.dataRel && !e.via ? MarkerType.Arrow : MarkerType.ArrowClosed,
+            color: stroke,
+            width: 14,
+            height: 14,
+          },
           animated: false,
           title: e.via
             ? `框架边:${VIA_LABELS[e.via] ?? e.via}`

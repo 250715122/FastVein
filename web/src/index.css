@@ -119,10 +119,19 @@ body {
 .legend .line.heuristic {
   border-color: #5b8def;
   border-top-style: dotted;
+  opacity: 0.65;
 }
+/* 点划线(长划-短点交替)border 画不出,用渐变模拟 */
 .legend .line.framework {
-  border-color: #e5a37b;
-  border-top-style: dotted;
+  border-top: none;
+  height: 2px;
+  background: repeating-linear-gradient(
+    90deg,
+    #e5a37b 0 10px,
+    transparent 10px 14px,
+    #e5a37b 14px 16px,
+    transparent 16px 20px
+  );
 }
 
 .recent-projects ul {
@@ -754,7 +763,7 @@ body {
 }
 .legend .line {
   display: inline-block;
-  width: 20px;
+  width: 28px;
   height: 0;
   border-top: 2px solid;
   vertical-align: middle;
@@ -769,6 +778,7 @@ body {
 }
 .legend .line.inherit {
   border-color: #c678dd;
+  border-top-width: 3px;
 }
 .legend .hint {
   color: #565d6d;

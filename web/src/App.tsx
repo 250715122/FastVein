@@ -200,19 +200,19 @@ export default function App() {
           <WalkPanel />
           <DataPanel />
           <div className="legend">
-            <span>
+            <span title="函数/方法之间的直接调用;线越粗调用次数越多,数字为聚合次数">
               <i className="line call" /> 调用
             </span>
-            <span>
+            <span title="模块导入关系(import / from … import);灰色长虚线,开放箭头">
               <i className="line import" /> 导入
             </span>
-            <span>
+            <span title="类继承关系;紫色粗实线,开放箭头(UML 惯例)">
               <i className="line inherit" /> 继承
             </span>
-            <span>
+            <span title="静态分析无法完全确定、按线索推测的低置信调用(半透明细密点线);可在过滤栏「隐藏启发式边」关闭">
               <i className="line heuristic" /> 启发式
             </span>
-            <span title="依赖注入/异步任务/事件/消息队列">
+            <span title="运行时才成立的框架关系:依赖注入(Depends/@Autowired)、异步任务(Celery)、事件/信号、消息队列;橙色点划线,点边看具体机制">
               <i className="line framework" /> 框架边
             </span>
             <span className="hint">

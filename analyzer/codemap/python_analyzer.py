@@ -184,6 +184,15 @@ def _discover_py_files(root: Path) -> list[Path]:
     return result
 
 
+def _repo_dotted(file: Path, root: Path) -> str:
+    """相对仓库根的完整点分路径(如 src.admin.admin)。"""
+    rel_parts = list(file.relative_to(root).parts)
+    stem = rel_parts[-1][:-3]
+    if stem == "__init__":
+        return ".".join(rel_parts[:-1]) if len(rel_parts) > 1 else stem
+    return ".".join(rel_parts[:-1] + [stem])
+
+
 def _import_name(file: Path, root: Path) -> str:
     """推断模块的 import 名(处理 src-layout):沿 __init__.py 链向上找包根。"""
     parts: list[str] = []
@@ -193,11 +202,7 @@ def _import_name(file: Path, root: Path) -> str:
         d = d.parent
     if not parts:
         # 无包结构:退化为相对仓库根的点分路径
-        rel_parts = list(file.relative_to(root).parts)
-        stem = rel_parts[-1][:-3]
-        if stem == "__init__":
-            return ".".join(rel_parts[:-1]) if len(rel_parts) > 1 else stem
-        return ".".join(rel_parts[:-1] + [stem])
+        return _repo_dotted(file, root)
     stem = file.stem
     if stem == "__init__":
         return ".".join(parts)
@@ -254,6 +259,12 @@ class PythonAnalyzer:
                 info.tree = None
             self.modules[info.rel] = info
             self.by_dotted.setdefault(info.dotted, info)
+            # 别名:相对仓库根的完整点分路径。适配"以仓库根为运行目录"的项目——
+            # 子包有 __init__.py 而中间目录(如 src/)没有时,包根名(admin.admin)
+            # 与代码里的绝对导入(src.admin.admin)对不上,导致跨包边全部丢失
+            alias = _repo_dotted(info.file, self.root)
+            if alias != info.dotted:
+                self.by_dotted.setdefault(alias, info)
 
         rep("构建结构树与符号表…", 45)
         tree = self._build_tree()  # 第一遍:结构树 + 符号表
