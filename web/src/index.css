@@ -1380,26 +1380,6 @@ body {
 }
 
 /* ---------- 场景走读面板(图谱区左侧覆盖层) ---------- */
-/* 图区左上角"返回上层"悬浮按钮:下钻后给一个显眼的回退入口 */
-.back-fab {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  z-index: 30;
-  background: #1c2230;
-  border: 1px solid #33405a;
-  border-radius: 8px;
-  color: #a9c7e8;
-  padding: 6px 12px;
-  font-size: 13px;
-  cursor: pointer;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-}
-.back-fab:hover {
-  background: #243048;
-  color: #d7e6f7;
-}
-
 .walk-panel {
   position: absolute;
   left: 0;

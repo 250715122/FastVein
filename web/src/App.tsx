@@ -37,9 +37,6 @@ export default function App() {
   const pathTo = useAppStore((s) => s.pathTo);
   const pulse = useAppStore((s) => s.pulse);
   const coreness = useAppStore((s) => s.coreness);
-  const canGoBack = useAppStore((s) => s.past.length > 0);
-  const goBack = useAppStore((s) => s.goBack);
-
   const init = useAppStore((s) => s.init);
   const selectNode = useAppStore((s) => s.selectNode);
   const drillNode = useAppStore((s) => s.drillNode);
@@ -199,15 +196,6 @@ export default function App() {
                 if (selectedId && selectedId !== n.id) pathBetween(selectedId, n.id);
               }}
             />
-          )}
-          {canGoBack && (
-            <button
-              className="back-fab"
-              onClick={goBack}
-              title="回到下钻/跳转前的上一个视图(快捷键 Alt+←)"
-            >
-              ← 返回上层
-            </button>
           )}
           <WalkPanel />
           <DataPanel />
