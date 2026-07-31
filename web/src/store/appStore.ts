@@ -195,6 +195,8 @@ interface AppState {
   openFileAtLine: (path: string, line: number) => Promise<void>;
   /** 打开文件(最近文件 tab 用),不改动图选中态 */
   openFilePath: (path: string) => Promise<void>;
+  /** 关闭一个文件标签;若关的是当前文件则切到下一个,没有了就清空代码区 */
+  closeRecentFile: (path: string) => void;
   setPathFrom: (id: string) => void;
   runPathTo: (id: string) => void;
   /** 一步到位查路径(Shift+点击) */
@@ -658,6 +660,17 @@ export const useAppStore = create<AppState>((set, get) => {
         touchRecentFile(path);
       } catch (e) {
         console.error(e);
+      }
+    },
+
+    closeRecentFile: (path) => {
+      const s = get();
+      const rest = s.recentFiles.filter((p) => p !== path);
+      if (s.file?.path === path) {
+        set({ recentFiles: rest, file: null, highlight: null });
+        if (rest[0]) void get().openFilePath(rest[0]);
+      } else {
+        set({ recentFiles: rest });
       }
     },
 

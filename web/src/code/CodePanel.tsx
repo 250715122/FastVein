@@ -46,6 +46,7 @@ export default function CodePanel({
   const idx = useAppStore((s) => s.idx);
   const recentFiles = useAppStore((s) => s.recentFiles);
   const openFilePath = useAppStore((s) => s.openFilePath);
+  const closeRecentFile = useAppStore((s) => s.closeRecentFile);
 
   // 当前文件的大纲:position_index 里的节点条目,按嵌套关系缩进
   const outline = useMemo(() => {
@@ -123,17 +124,27 @@ export default function CodePanel({
 
   return (
     <div className="code-panel">
-      {recentFiles.length > 1 && (
+      {recentFiles.length > 0 && (
         <div className="file-tabs">
           {recentFiles.map((p) => (
-            <button
+            <span
               key={p}
               className={`file-tab${p === file.path ? " active" : ""}`}
               onClick={() => void openFilePath(p)}
               title={p}
             >
               {p.split("/").pop()}
-            </button>
+              <button
+                className="tab-close"
+                title="关闭此文件"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeRecentFile(p);
+                }}
+              >
+                ×
+              </button>
+            </span>
           ))}
         </div>
       )}
