@@ -87,9 +87,11 @@ export function aggregateEdges(
   filters: GraphFilters,
   selectedId: string | null,
   expanded: Set<string> = new Set(),
+  stats?: { egoHidden: number },
 ): AggEdge[] {
   const filtered = filterEdgeTypes(edges, filters);
   const agg = new Map<string, AggEdge>();
+  const egoHiddenKeys = new Set<string>();
   const visibleAncestor = (leafId: string): string | null => {
     const a = ancestorUnderFocus(leafId, focusId, idx);
     if (!a) return null;
@@ -110,7 +112,10 @@ export function aggregateEdges(
     }
     if (filters.egoOnly && selectedId) {
       const selAnc = visibleAncestor(selectedId) ?? selectedId;
-      if (s !== selAnc && t !== selAnc) continue;
+      if (s !== selAnc && t !== selAnc) {
+        egoHiddenKeys.add(`${s}|${t}|${e.type}`);
+        continue;
+      }
     }
     const key = `${s}|${t}|${e.type}`;
     const cur = agg.get(key);
@@ -131,6 +136,7 @@ export function aggregateEdges(
       });
     }
   }
+  if (stats) stats.egoHidden = egoHiddenKeys.size;
   return [...agg.values()];
 }
 
@@ -675,6 +681,8 @@ export interface ViewResult {
   edges: AggEdge[];
   /** 原图展开:节点 id -> 其可见子节点(仅结构视图) */
   expandedChildren: Map<string, TreeNode[]>;
+  /** 「仅相关边」当前隐藏的聚合边数(提示条用) */
+  egoHidden?: number;
 }
 
 /** 只看骨架:保留当前层核心度 top 20% 的节点(至少 5 个,选中节点始终保留) */
@@ -732,11 +740,12 @@ export function computeView(
     if (kids.length > 0) expandedChildren.set(id, kids);
   }
   const expandedSet = new Set(expandedChildren.keys());
-  let edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet);
+  const stats = { egoHidden: 0 };
+  let edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet, stats);
   if (filters.skeletonOnly && corenessScores) {
     const visible = new Set(nodes.map((n) => n.id));
     for (const kids of expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
     edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
   }
-  return { nodes, edges, expandedChildren };
+  return { nodes, edges, expandedChildren, egoHidden: stats.egoHidden };
 }

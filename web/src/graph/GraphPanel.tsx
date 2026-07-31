@@ -37,6 +37,8 @@ interface GraphPanelProps {
   onNodeContextMenu?: (node: TreeNode, x: number, y: number) => void;
   /** Shift+单击节点(快捷路径查询) */
   onNodeShiftClick?: (node: TreeNode) => void;
+  /** 点击画布空白处(取消选中) */
+  onPaneClick?: () => void;
 }
 
 interface CodeNodeData extends Record<string, unknown> {
@@ -199,6 +201,7 @@ function InnerGraph(props: GraphPanelProps) {
     onEdgeClick,
     onNodeContextMenu,
     onNodeShiftClick,
+    onPaneClick,
   } = props;
   const [layout, setLayout] = useState<LevelLayout>({ top: [], groups: new Map() });
   const { fitView } = useReactFlow();
@@ -440,6 +443,7 @@ function InnerGraph(props: GraphPanelProps) {
         const agg = levelEdges[Number(e.id.slice(1))];
         if (agg) onEdgeClick?.(agg);
       }}
+      onPaneClick={() => onPaneClick?.()}
       minZoom={0.05}
       proOptions={{ hideAttribution: true }}
       nodesConnectable={false}

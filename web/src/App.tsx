@@ -46,6 +46,8 @@ export default function App() {
   const openEdgeDetail = useAppStore((s) => s.openEdgeDetail);
   const openCtxMenu = useAppStore((s) => s.openCtxMenu);
   const pathBetween = useAppStore((s) => s.pathBetween);
+  const setFilters = useAppStore((s) => s.setFilters);
+  const clearSelection = useAppStore((s) => s.clearSelection);
 
   const [leftPct, setLeftPct] = useState(() => {
     const saved = Number(localStorage.getItem("codemap.leftPct"));
@@ -106,6 +108,7 @@ export default function App() {
         nodes: [] as TreeNode[],
         edges: [],
         expandedChildren: new Map<string, TreeNode[]>(),
+        egoHidden: 0,
       };
     return computeView(
       analysis,
@@ -195,7 +198,19 @@ export default function App() {
               onNodeShiftClick={(n) => {
                 if (selectedId && selectedId !== n.id) pathBetween(selectedId, n.id);
               }}
+              onPaneClick={clearSelection}
             />
+          )}
+          {mode === "structure" && filters.egoOnly && (view.egoHidden ?? 0) > 0 && (
+            <div className="ego-hint">
+              仅相关边:已隐藏 {view.egoHidden} 条与选中节点无关的边(点击空白处取消选中也可恢复)
+              <button
+                className="btn mini"
+                onClick={() => setFilters({ ...filters, egoOnly: false })}
+              >
+                显示全部
+              </button>
+            </div>
           )}
           <WalkPanel />
           <DataPanel />

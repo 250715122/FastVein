@@ -165,6 +165,24 @@ def _has_main_guard(tree: ast.Module) -> bool:
     return False
 
 
+# 顶层裸执行时视为脚本入口的调用形态(避免把日志配置等任意顶层调用误判为入口)
+_BARE_RUN_CALLEES = frozenset({"main"})
+_BARE_RUN_ATTRS = frozenset({"run"})  # asyncio.run / app.run / uvicorn.run 等 xx.run(...)
+
+
+def _has_bare_toplevel_run(tree: ast.Module) -> bool:
+    """模块顶层是否直接裸调 asyncio.run(...) / main() 等(无 __main__ 守卫的脚本写法)。"""
+    for stmt in tree.body:
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            continue
+        fn = stmt.value.func
+        if isinstance(fn, ast.Name) and fn.id in _BARE_RUN_CALLEES:
+            return True
+        if isinstance(fn, ast.Attribute) and fn.attr in _BARE_RUN_ATTRS:
+            return True
+    return False
+
+
 def _discover_py_files(root: Path) -> list[Path]:
     result: list[Path] = []
 
@@ -347,7 +365,9 @@ class PythonAnalyzer:
             parent.children.append(mod_node)
             info.node = mod_node
             self.node_count += 1
-            if info.tree is not None and _has_main_guard(info.tree):
+            if info.tree is not None and (
+                _has_main_guard(info.tree) or _has_bare_toplevel_run(info.tree)
+            ):
                 self.entrypoints.append(
                     {"kind": "main", "method": "", "path": "python " + rel, "node": rel}
                 )
@@ -815,6 +835,14 @@ class PythonAnalyzer:
                         for hid in analyzer.signal_handlers.get(key or "", ()):
                             analyzer._add_edge(
                                 source, hid, "call", "heuristic", line=node.lineno, via="event"
+                            )
+                    elif f.attr == "add_job" and node.args:
+                        # APScheduler 等调度器:add_job(fn, ...) 把函数注册为定时任务,
+                        # 运行时由调度器触发,代码中无直接调用 -> 目标函数会成为"无上游悬空根"
+                        job = analyzer._resolve_symbol_ref(info, node.args[0])
+                        if job:
+                            analyzer._add_edge(
+                                source, job, "call", "heuristic", line=node.lineno, via="task"
                             )
                 self.generic_visit(node)
 

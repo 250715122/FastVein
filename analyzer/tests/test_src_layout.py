@@ -33,3 +33,19 @@ def test_cross_package_call_resolved(src_layout_analysis: dict) -> None:
     assert ("app.py::main", "src/pkg/mod.py::Greeter.greet") in calls, (
         "经类型绑定的跨包方法调用应解析成功"
     )
+
+
+def test_bare_toplevel_run_is_entrypoint(src_layout_analysis: dict) -> None:
+    """无 __main__ 守卫、顶层裸调 asyncio.run(...) 的脚本也应识别为 main 入口。"""
+    eps = {(e["kind"], e["node"]) for e in src_layout_analysis["entrypoints"]}
+    assert ("main", "runner.py") in eps
+    assert ("main", "app.py") in eps, "带守卫的传统写法不受影响"
+    assert ("main", "src/pkg/mod.py") not in eps, "普通模块不应误判为入口"
+
+
+def test_add_job_framework_edge(src_layout_analysis: dict) -> None:
+    """add_job(fn) 回调注册应产生 via=task 的框架边,目标函数不再是无上游悬空根。"""
+    via_edges = {
+        (e["source"], e["target"], e.get("via")) for e in src_layout_analysis["edges"]
+    }
+    assert ("runner.py::main", "runner.py::job_tick", "task") in via_edges

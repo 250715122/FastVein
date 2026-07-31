@@ -168,6 +168,8 @@ interface AppState {
 
   openNodeCode: (node: TreeNode) => Promise<void>;
   selectNode: (node: TreeNode) => void;
+  /** 点击画布空白处取消选中(不清代码区,只清选中态;egoOnly 下恢复全量边) */
+  clearSelection: () => void;
   drillNode: (node: TreeNode) => void;
   lineClick: (path: string, line: number) => void;
   gotoNode: (node: TreeNode) => void;
@@ -455,6 +457,10 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ selectedId: node.id });
       touchRecentNode(node.id);
       void get().openNodeCode(node);
+    },
+
+    clearSelection: () => {
+      if (get().selectedId) set({ selectedId: null });
     },
 
     drillNode: (node) => {

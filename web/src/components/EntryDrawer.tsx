@@ -1,4 +1,13 @@
+import { useState } from "react";
 import { useAppStore } from "../store/appStore";
+
+/** 运维/工具类目录:此类 main 脚本折叠展示,避免淹没业务主入口 */
+const SCRIPT_DIRS = new Set(["scripts", "tools", "bin", "tests", "test"]);
+
+function isScriptEntry(node: string): boolean {
+  const top = node.split("/")[0];
+  return SCRIPT_DIRS.has(top);
+}
 
 /** 入口清单:静态识别的框架入口(确定)与 AI 推断入口并列。 */
 export default function EntryDrawer() {
@@ -8,10 +17,13 @@ export default function EntryDrawer() {
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
   const chainFromNodeId = useAppStore((s) => s.chainFromNodeId);
   const startWalkthrough = useAppStore((s) => s.startWalkthrough);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
 
   if (!open || !analysis) return null;
   const statics = analysis.entrypoints ?? [];
   const aiEntries = analysis.ai?.entries ?? [];
+  const mainEntries = statics.filter((e) => e.kind !== "http" && isScriptEntry(e.node));
+  const primary = statics.filter((e) => e.kind === "http" || !isScriptEntry(e.node));
 
   return (
     <aside className="ai-drawer entry-drawer">
@@ -29,7 +41,7 @@ export default function EntryDrawer() {
           </p>
         )}
         <ul className="entry-list">
-          {statics.map((e, i) => (
+          {primary.map((e, i) => (
             <li key={i} onClick={() => gotoNodeId(e.node)} title={e.node}>
               <span className={`entry-tag kind-${e.kind}`}>
                 {e.kind === "http" ? e.method || "HTTP" : "MAIN"}
@@ -59,6 +71,48 @@ export default function EntryDrawer() {
             </li>
           ))}
         </ul>
+        {mainEntries.length > 0 && (
+          <>
+            <button
+              className="entry-group-toggle"
+              onClick={() => setScriptsOpen((v) => !v)}
+              title="scripts/tools/tests 等目录下的运维脚本;手动运行的独立进程,无代码上游属正常"
+            >
+              {scriptsOpen ? "▾" : "▸"} 脚本入口({mainEntries.length})
+            </button>
+            {scriptsOpen && (
+              <ul className="entry-list">
+                {mainEntries.map((e, i) => (
+                  <li key={i} onClick={() => gotoNodeId(e.node)} title={e.node}>
+                    <span className="entry-tag kind-main">脚本</span>
+                    <span className="entry-path">{e.path}</span>
+                    <span className="entry-node">{e.node}</span>
+                    <button
+                      className="btn mini"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        chainFromNodeId(e.node);
+                      }}
+                      title="从该入口看调用链"
+                    >
+                      调用链
+                    </button>
+                    <button
+                      className="btn mini"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        startWalkthrough(e.node);
+                      }}
+                      title="从该入口开始场景走读(按执行顺序逐步看)"
+                    >
+                      走读
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
 
         <h3>AI 推断</h3>
         {aiEntries.length === 0 && (
