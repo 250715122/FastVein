@@ -73,7 +73,8 @@ export function filterEdgeTypes(edges: RawEdge[], f: GraphFilters): RawEdge[] {
     if (e.type === "call" && !f.showCall) return false;
     if (e.type === "import" && !f.showImport) return false;
     if (e.type === "inherit" && !f.showInherit) return false;
-    if (f.hideHeuristic && e.confidence === "heuristic") return false;
+    // 框架边天然是 heuristic,只受「框架边」开关控制,不被「隐藏启发式边」连带藏掉
+    if (f.hideHeuristic && e.confidence === "heuristic" && !e.via) return false;
     if (!f.showFramework && e.via) return false;
     return true;
   });
