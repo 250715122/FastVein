@@ -462,10 +462,13 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ selectedId: node.id });
       touchRecentNode(node.id);
       void get().openNodeCode(node);
+      // 单击即展开节点详情(概要/核心度/被调用/出向依赖),换选中原地刷新
+      get().openUsages(node.id);
     },
 
     clearSelection: () => {
       if (get().selectedId) set({ selectedId: null });
+      get().closeUsages();
     },
 
     drillNode: (node) => {

@@ -1,22 +1,44 @@
 import { useMemo } from "react";
-import { computeUsages, VIA_DESC, VIA_LABELS } from "../model";
+import {
+  computeOutgoing,
+  computeUsages,
+  kindIcon,
+  kindLabel,
+  VIA_DESC,
+  VIA_LABELS,
+} from "../model";
 import { useAppStore } from "../store/appStore";
 
-/** IDE"查找用法"式反查抽屉:选中节点(及其子树)被谁调用/继承/导入,按被调方法分组。 */
+const CORE_COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"];
+
+/** 节点详情抽屉:单击节点自动展开。概要卡 + 核心度 + 被调用(Find Usages)+ 出向依赖 + 数据字段 + 快捷操作。 */
 export default function UsageDrawer() {
   const nodeId = useAppStore((s) => s.usagesNodeId);
   const analysis = useAppStore((s) => s.analysis);
   const idx = useAppStore((s) => s.idx);
+  const coreness = useAppStore((s) => s.coreness);
+  const moduleNote = useAppStore((s) =>
+    s.usagesNodeId ? s.moduleNotes[s.usagesNodeId] : undefined,
+  );
   const close = useAppStore((s) => s.closeUsages);
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
   const openFileAtLine = useAppStore((s) => s.openFileAtLine);
+  const chainFromNodeId = useAppStore((s) => s.chainFromNodeId);
+  const startWalkthrough = useAppStore((s) => s.startWalkthrough);
+  const openExplain = useAppStore((s) => s.openExplain);
+  const setPathFrom = useAppStore((s) => s.setPathFrom);
 
   const usages = useMemo(
     () => (nodeId && analysis && idx ? computeUsages(analysis, idx, nodeId) : null),
     [nodeId, analysis, idx],
   );
+  const outgoing = useMemo(
+    () => (nodeId && analysis && idx ? computeOutgoing(analysis, idx, nodeId) : null),
+    [nodeId, analysis, idx],
+  );
 
-  if (!nodeId || !idx || !usages) return null;
+  if (!nodeId || !idx || !usages || !outgoing || !analysis) return null;
+  const node = idx.nodeMap.get(nodeId);
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
   // 父路径:方法/类 = 文件路径 + 外层类限定;模块(文件)= 所在目录
   const parentOf = (id: string) => {
@@ -36,7 +58,6 @@ export default function UsageDrawer() {
     gotoNodeId(id);
   };
   const jumpLine = (path: string, line: number) => {
-    close();
     void openFileAtLine(path, line);
   };
   const endpoint = (id: string) => (
@@ -46,21 +67,137 @@ export default function UsageDrawer() {
     </button>
   );
 
+  const entry = analysis.entrypoints?.find((e) => e.node === nodeId);
+  const score = coreness?.scores[nodeId];
+  const comp = coreness?.components[nodeId];
+  const docLines = node?.docstring ? node.docstring.split("\n").slice(0, 3).join("\n") : "";
+  const lineCount =
+    node?.start_line != null && node?.end_line != null ? node.end_line - node.start_line + 1 : null;
+  const nodeFile = node ? (fileOf(nodeId) ?? node.path ?? null) : null;
+
   return (
     <aside className="ai-drawer edge-drawer usage-drawer">
       <div className="ai-head">
-        <span className="ai-title">
-          用法:{nameOf(nodeId)}({usages.callCount} 处调用
-          {usages.importOnly.length > 0 && ` · ${usages.importOnly.length} 个仅导入`})
-        </span>
+        <span className="ai-title">节点详情:{nameOf(nodeId)}</span>
         <button className="btn" onClick={close}>
           关闭
         </button>
       </div>
       <div className="ai-body">
+        {/* 概要卡:这是什么 */}
+        {node && (
+          <section className="detail-card">
+            <div className="detail-head">
+              <span className={`node-icon kind-${node.kind}`}>{kindIcon(node.kind)}</span>
+              <span className="detail-name">{node.name}</span>
+              <span className="detail-kind">{kindLabel(node.kind)}</span>
+              {entry && (
+                <span className="entry-badge" title={`静态入口:${entry.path}`}>
+                  {entry.kind === "http" ? `${entry.method || "HTTP"} 入口` : "main 入口"}
+                </span>
+              )}
+            </div>
+            {moduleNote && <div className="detail-note">{moduleNote.text}</div>}
+            {node.signature && <code className="detail-sig">{node.signature}</code>}
+            {docLines && <pre className="detail-doc">{docLines}</pre>}
+            {nodeFile && (
+              <button
+                className="detail-file"
+                title="打开源码"
+                onClick={() => jumpLine(nodeFile, node.start_line ?? 1)}
+              >
+                {nodeFile}
+                {node.start_line != null && `:${node.start_line}`}
+                {lineCount != null && ` · ${lineCount} 行`}
+              </button>
+            )}
+            <div className="quick-actions">
+              <button className="btn mini" onClick={() => chainFromNodeId(nodeId)}>
+                看调用链
+              </button>
+              <button className="btn mini" onClick={() => startWalkthrough(nodeId)}>
+                场景走读
+              </button>
+              <button
+                className="btn mini"
+                onClick={() => {
+                  close();
+                  openExplain({ node_id: nodeId }, `AI 解读:${node.name}`);
+                }}
+              >
+                AI 解读
+              </button>
+              <button
+                className="btn mini"
+                title="以此节点为起点,再右键另一节点查两点路径"
+                onClick={() => setPathFrom(nodeId)}
+              >
+                设为路径起点
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* 核心度:它有多重要 */}
+        {score != null && (
+          <section className="usage-group">
+            <div className="usage-target">
+              <span
+                className="usage-group-title"
+                title="综合 PageRank / 被引用数 / 入口可达 / Git 变更热度的重要性评分"
+              >
+                核心度 {Math.round(score * 100)}%
+              </span>
+            </div>
+            {comp && (
+              <div className="core-bars">
+                {comp.map((v, i) => (
+                  <div className="core-bar-row" key={i}>
+                    <span className="core-bar-label">{CORE_COMP_LABELS[i]}</span>
+                    <span className="core-bar">
+                      <span
+                        className="core-bar-fill"
+                        style={{ width: `${Math.round(v * 100)}%` }}
+                      />
+                    </span>
+                    <span className="core-bar-val">{Math.round(v * 100)}%</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 数据对象字段 */}
+        {node?.role === "data" && !!node.fields?.length && (
+          <section className="usage-group">
+            <div className="usage-target">
+              <span className="usage-group-title">数据字段({node.fields.length})</span>
+            </div>
+            <ul className="fields-list">
+              {node.fields.map((f) => (
+                <li key={f.name}>
+                  <code>{f.name}</code>
+                  {f.type && <span className="field-type">{f.type}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* 被调用(Find Usages) */}
+        <section className="detail-section-head">
+          <span className="usage-group-title">
+            被调用({usages.callCount} 处
+            {usages.importOnly.length > 0 && ` · ${usages.importOnly.length} 个仅导入`})
+          </span>
+        </section>
         {usages.total === 0 && (
           <p className="drawer-empty">
-            未发现项目内引用:可能是运行入口、仅被框架/反射触发,或被项目外代码使用。
+            未发现项目内引用:
+            {entry
+              ? "这是运行入口,由框架/用户触发。"
+              : "可能是死代码,或仅被框架/反射/项目外代码调用。"}
           </p>
         )}
         {usages.groups.map((g) => (
@@ -175,6 +312,66 @@ export default function UsageDrawer() {
               })}
             </ul>
           </section>
+        )}
+
+        {/* 出向依赖:它调用了谁 */}
+        <section className="detail-section-head">
+          <span
+            className="usage-group-title"
+            title="选中节点(含内部方法)向外发出的调用/继承/框架边,按目标文件聚合"
+          >
+            它调用了谁({outgoing.callCount} 处 · {outgoing.fileCount} 个文件)
+          </span>
+        </section>
+        {outgoing.callCount === 0 && (
+          <p className="drawer-empty">没有出向调用:不依赖项目内其他代码。</p>
+        )}
+        {outgoing.groups.map((g) => (
+          <section className="usage-group" key={g.file}>
+            <div className="usage-target">
+              {endpoint(g.file)}
+              <span className="usage-count">
+                {g.refs.length} 处 · 共 {g.count} 次
+              </span>
+            </div>
+            <ul className="edge-leaf-list">
+              {g.refs.map((r, i) => {
+                const srcFile = fileOf(r.source);
+                return (
+                  <li key={i}>
+                    <div className="usage-ref">
+                      {endpoint(r.target)}
+                      <span className="usage-ref-meta">
+                        {r.via && (
+                          <span className="leaf-via" title={VIA_DESC[r.via] ?? r.via}>
+                            {VIA_LABELS[r.via] ?? r.via}
+                          </span>
+                        )}
+                        {!r.via && r.confidence === "heuristic" && (
+                          <span className="leaf-heur">启发式</span>
+                        )}
+                        {r.type === "inherit" && <span className="leaf-heur">继承</span>}
+                        {srcFile &&
+                          r.lines?.map((ln) => (
+                            <button
+                              key={ln}
+                              className="btn mini"
+                              onClick={() => jumpLine(srcFile, ln)}
+                              title={`调用点 ${srcFile}:${ln}`}
+                            >
+                              L{ln}
+                            </button>
+                          ))}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+        {outgoing.fileCount > outgoing.groups.length && (
+          <p className="usage-hint">仅展示次数最多的前 {outgoing.groups.length} 个目标文件</p>
         )}
       </div>
     </aside>

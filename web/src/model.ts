@@ -302,6 +302,57 @@ export function computeUsages(analysis: Analysis, idx: TreeIndex, nodeId: string
   return { groups, importOnly, callCount, total: callCount + importOnly.length };
 }
 
+export interface OutgoingGroup {
+  /** 被依赖的目标文件(聚合键) */
+  file: string;
+  /** 使用总次数(weight 之和) */
+  count: number;
+  /** 出向边明细(每条 = 一条叶子级边,target 为对方方法/类) */
+  refs: RawEdge[];
+}
+
+export interface OutgoingResult {
+  /** 按目标文件聚合,次数降序,截断到 maxGroups */
+  groups: OutgoingGroup[];
+  /** 出向调用/继承/框架边总处数 */
+  callCount: number;
+  /** 目标文件总数(截断前) */
+  fileCount: number;
+}
+
+/** 与 computeUsages 对称的出向视角:选中子树内发出、落在子树外的 call/inherit/框架边。 */
+export function computeOutgoing(
+  analysis: Analysis,
+  idx: TreeIndex,
+  nodeId: string,
+  maxGroups = 10,
+): OutgoingResult {
+  const root = idx.nodeMap.get(nodeId);
+  const inside = new Set<string>([nodeId]);
+  if (root) {
+    const walk = (n: TreeNode) => {
+      inside.add(n.id);
+      n.children.forEach(walk);
+    };
+    walk(root);
+  }
+  const byFile = new Map<string, OutgoingGroup>();
+  let callCount = 0;
+  for (const e of analysis.edges) {
+    if (!inside.has(e.source) || inside.has(e.target)) continue;
+    if (e.type === "import") continue;
+    const file = e.target.split("::")[0];
+    let g = byFile.get(file);
+    if (!g) byFile.set(file, (g = { file, count: 0, refs: [] }));
+    g.count += e.weight;
+    g.refs.push(e);
+    callCount += 1;
+  }
+  const all = [...byFile.values()].sort((a, b) => b.count - a.count);
+  for (const g of all) g.refs.sort((a, b) => b.weight - a.weight);
+  return { groups: all.slice(0, maxGroups), callCount, fileCount: all.length };
+}
+
 /** 路径查询结果:节点链 + 沿途的边;direction 标记实际找到的方向 */
 export interface PathResult {
   nodes: TreeNode[];
