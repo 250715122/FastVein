@@ -36,7 +36,9 @@ def test_import_edge_records_symbols_and_line(src_layout_analysis: dict) -> None
     )
     assert set(edge.get("symbols", [])) == {"Greeter", "hello"}
     assert edge.get("lines") == [3], "行号应是 import 语句所在行"
-    assert edge.get("ref_lines") == [7, 8], "使用点应是符号在模块内被引用的行(不含 import 行)"
+    assert edge.get("ref_lines") == [7, 8, 14], (
+        "使用点应是符号在模块内被引用的行(不含 import 行)"
+    )
 
 
 def test_cross_package_call_resolved(src_layout_analysis: dict) -> None:
@@ -61,3 +63,26 @@ def test_add_job_framework_edge(src_layout_analysis: dict) -> None:
         (e["source"], e["target"], e.get("via")) for e in src_layout_analysis["edges"]
     }
     assert ("runner.py::main", "runner.py::job_tick", "task") in via_edges
+
+
+def test_factory_class_escape_edge(src_layout_analysis: dict) -> None:
+    """函数把类作为返回值交出(工厂模式)应产生 via=factory 的启发式边。"""
+    factory = next(
+        e
+        for e in src_layout_analysis["edges"]
+        if e["source"] == "app.py::make_greeter_class"
+        and e["target"] == "src/pkg/mod.py::Greeter"
+    )
+    assert factory.get("via") == "factory"
+    assert factory.get("confidence") == "heuristic"
+    assert factory.get("lines") == [14], "行号应是类被引用交出的那一行"
+
+
+def test_real_call_not_polluted_by_factory(src_layout_analysis: dict) -> None:
+    """main 里 Greeter() 是真实实例化调用,不应被标成 factory。"""
+    call = next(
+        e
+        for e in src_layout_analysis["edges"]
+        if e["source"] == "app.py::main" and e["target"] == "src/pkg/mod.py::Greeter"
+    )
+    assert call.get("via") is None

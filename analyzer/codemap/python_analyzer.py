@@ -629,6 +629,35 @@ class PythonAnalyzer:
                 self.func_stack: list[str] = []  # 最近的函数节点 id
                 self.class_stack: list[str] = []  # 最近的类节点 id
                 self.unresolved: list[tuple[str, int, int]] = []
+                # 类引用逃逸:(函数id, 类id, 行号)。函数把类作为值交出
+                # (返回值/字典值/回调注册),运行时经调用方实例化 -> via=factory
+                self.factory_refs: set[tuple[str, str, int]] = set()
+
+            def _collect_escapes(self, expr: ast.expr | None) -> None:
+                """收集 expr 中裸引用的项目内类(排除 Call.func 调用位置)。仅函数体内。"""
+                if expr is None or not self.func_stack:
+                    return
+                skip: set[int] = set()
+                for n in ast.walk(expr):
+                    if isinstance(n, ast.Call):
+                        skip.add(id(n.func))
+                        if isinstance(n.func, ast.Attribute) and isinstance(
+                            n.func.value, ast.Name
+                        ):
+                            skip.add(id(n.func.value))
+                for n in ast.walk(expr):
+                    if (
+                        isinstance(n, ast.Name)
+                        and isinstance(n.ctx, ast.Load)
+                        and id(n) not in skip
+                    ):
+                        cid = analyzer._resolve_class_ref(info, n)
+                        if cid:
+                            self.factory_refs.add((self.func_stack[-1], cid, n.lineno))
+
+            def visit_Return(self, node: ast.Return) -> None:
+                self._collect_escapes(node.value)
+                self.generic_visit(node)
 
             def _qual(self, name: str) -> str:
                 return ".".join(self.scope + [name]) if self.scope else name
@@ -672,6 +701,7 @@ class PythonAnalyzer:
                     cid = analyzer._resolve_class_ref(info, node.value.func)
                     if cid:
                         info.bindings[node.targets[0].id] = ("type", cid)
+                self._collect_escapes(node.value)
                 self.generic_visit(node)
 
             def visit_Call(self, node: ast.Call) -> None:
@@ -683,6 +713,11 @@ class PythonAnalyzer:
                         analyzer._add_edge(source, target, "call", conf, line=node.lineno)
                 else:
                     self._record_unresolved(source, node.func)
+                # 实参里裸传项目内类(回调/工厂注册)也算引用逃逸;类型检查除外
+                fn = node.func.id if isinstance(node.func, ast.Name) else None
+                if fn not in ("isinstance", "issubclass", "cast"):
+                    for a in list(node.args) + [kw.value for kw in node.keywords]:
+                        self._collect_escapes(a)
                 self.generic_visit(node)
 
             def _record_unresolved(self, source: str, func: ast.expr) -> None:
@@ -748,6 +783,17 @@ class PythonAnalyzer:
         v.visit(info.tree)
         for source, line, col in v.unresolved:
             self.unresolved_calls.append((info, source, line, col))
+        # 类引用逃逸延后落边:同函数对同类已有真实调用边(实例化/方法调用)时不再
+        # 重复记,避免虚增权重、污染 via
+        factory_groups: dict[tuple[str, str], list[int]] = {}
+        for source, cid, line in v.factory_refs:
+            if source != cid:
+                factory_groups.setdefault((source, cid), []).append(line)
+        for (source, cid), lines in factory_groups.items():
+            if (source, cid, "call") in self.edges:
+                continue
+            for ln in sorted(lines):
+                self._add_edge(source, cid, "call", "heuristic", line=ln, via="factory")
 
     # ---------- 框架隐形边(Celery / FastAPI Depends / signal) ----------
 

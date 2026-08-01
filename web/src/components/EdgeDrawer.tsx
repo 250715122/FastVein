@@ -1,16 +1,9 @@
-import { VIA_LABELS } from "../model";
+import { VIA_DESC, VIA_LABELS } from "../model";
 import { useAppStore } from "../store/appStore";
 
 const TYPE_LABEL: Record<string, string> = { call: "调用", import: "导入", inherit: "继承" };
 // 行号在不同边类型下的语义
 const LINE_LABEL: Record<string, string> = { call: "调用点", import: "导入处", inherit: "声明处" };
-
-const VIA_DESC: Record<string, string> = {
-  di: "经依赖注入(运行时由框架装配,源码中无直接调用)",
-  task: "经异步任务队列(如 Celery,调用点与执行点解耦)",
-  event: "经事件/信号(发布-订阅,发送方不直接引用处理函数)",
-  mq: "经消息队列 topic(跨服务/跨进程投递)",
-};
 
 /** 点击聚合边后的构成明细:列出叶子级边,可跳到调用发生的具体行。 */
 export default function EdgeDrawer() {

@@ -58,6 +58,15 @@ export const VIA_LABELS: Record<string, string> = {
   task: "异步任务",
   event: "事件/信号",
   mq: "消息队列",
+  factory: "工厂/引用",
+};
+
+export const VIA_DESC: Record<string, string> = {
+  di: "经依赖注入(运行时由框架装配,源码中无直接调用)",
+  task: "经异步任务队列(如 Celery,调用点与执行点解耦)",
+  event: "经事件/信号(发布-订阅,发送方不直接引用处理函数)",
+  mq: "经消息队列 topic(跨服务/跨进程投递)",
+  factory: "类作为值被交出(工厂映射/返回值/回调注册),运行时由调用方实例化",
 };
 
 const NOISE_RE =

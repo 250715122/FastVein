@@ -9,5 +9,10 @@ def main() -> None:
     print(g.greet())
 
 
+def make_greeter_class() -> type:
+    # 工厂模式:类作为返回值交出,调用方拿到后再实例化(类引用逃逸)
+    return Greeter
+
+
 if __name__ == "__main__":
     main()

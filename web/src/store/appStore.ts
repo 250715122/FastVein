@@ -665,6 +665,8 @@ export const useAppStore = create<AppState>((set, get) => {
         const f = await fetchFile(path);
         set({ file: f, highlight: { start: line, end: line } });
         touchRecentFile(path);
+        // 点行号是明确的"看代码"意图:收起的面板自动展开,否则文件"看不见地打开"
+        if (get().codeCollapsed) get().setCodeCollapsed(false);
       } catch (e) {
         console.error(e);
       }

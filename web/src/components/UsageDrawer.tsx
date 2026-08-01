@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { computeUsages, VIA_LABELS } from "../model";
+import { computeUsages, VIA_DESC, VIA_LABELS } from "../model";
 import { useAppStore } from "../store/appStore";
 
 /** IDE"查找用法"式反查抽屉:选中节点(及其子树)被谁调用/继承/导入,按被调方法分组。 */
@@ -80,7 +80,7 @@ export default function UsageDrawer() {
                       {endpoint(r.source)}
                       <span className="usage-ref-meta">
                         {r.via && (
-                          <span className="leaf-via" title="框架边">
+                          <span className="leaf-via" title={VIA_DESC[r.via] ?? r.via}>
                             {VIA_LABELS[r.via] ?? r.via}
                           </span>
                         )}
