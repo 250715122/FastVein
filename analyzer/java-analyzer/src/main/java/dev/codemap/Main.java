@@ -64,10 +64,12 @@ public class Main {
         List<Integer> lines;  // 调用点行号(去重升序,上限 MAX_EDGE_LINES),无则不输出
         String via;           // v4: 框架隐形边标注 di|task|event|mq
         String confidence;    // 框架边为 heuristic,普通边不输出(默认 certain)
+        List<String> symbols; // v5: import 边具体导入的符号名,无则不输出
         EdgeDto(String s, String t, String ty) { source = s; target = t; type = ty; }
     }
 
     static final int MAX_EDGE_LINES = 20;
+    static final int MAX_EDGE_SYMBOLS = 30;
     static final int MAX_NODE_FIELDS = 40;
 
     static class PosEntry {
@@ -251,7 +253,7 @@ public class Main {
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("schema_version", 4);
+        result.put("schema_version", 5);
         Map<String, Object> project = new LinkedHashMap<>();
         project.put("name", root.getFileName().toString());
         project.put("root", root.toString());
@@ -569,11 +571,17 @@ public class Main {
                 String name = imp.getNameAsString();
                 // 静态导入 a.b.C.member -> 去掉最后一段再查类型
                 String target = typeToModule.get(name);
+                String symbol = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
                 if (target == null && imp.isStatic() && name.contains(".")) {
-                    target = typeToModule.get(name.substring(0, name.lastIndexOf('.')));
+                    String owner = name.substring(0, name.lastIndexOf('.'));
+                    target = typeToModule.get(owner);
+                    // 静态导入带上宿主类,如 Collections.sort
+                    String cls = owner.contains(".") ? owner.substring(owner.lastIndexOf('.') + 1) : owner;
+                    symbol = cls + "." + symbol;
                 }
                 if (target != null && !target.equals(e.getKey())) {
-                    addEdge(e.getKey(), target, "import");
+                    Integer line = imp.getBegin().map(p -> p.line).orElse(null);
+                    addEdge(e.getKey(), target, "import", line, symbol);
                 }
             }
         }
@@ -813,10 +821,14 @@ public class Main {
     }
 
     void addEdge(String source, String target, String type) {
-        addEdge(source, target, type, null);
+        addEdge(source, target, type, null, null);
     }
 
     void addEdge(String source, String target, String type, Integer line) {
+        addEdge(source, target, type, line, null);
+    }
+
+    void addEdge(String source, String target, String type, Integer line, String symbol) {
         String key = source + "|" + target + "|" + type;
         EdgeDto ex = edges.get(key);
         if (ex != null) ex.weight++;
@@ -826,6 +838,12 @@ public class Main {
             if (ex.lines.size() < MAX_EDGE_LINES && !ex.lines.contains(line)) {
                 ex.lines.add(line);
                 Collections.sort(ex.lines);
+            }
+        }
+        if (symbol != null) {
+            if (ex.symbols == null) ex.symbols = new ArrayList<>();
+            if (ex.symbols.size() < MAX_EDGE_SYMBOLS && !ex.symbols.contains(symbol)) {
+                ex.symbols.add(symbol);
             }
         }
     }

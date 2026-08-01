@@ -467,12 +467,16 @@ class PythonAnalyzer:
         return ".".join(base + ([module] if module else []))
 
     def _resolve_imports(self, info: _ModuleInfo) -> None:
+        # v5:记录导入语句行号与具体导入的符号名,供边明细展示"导入了哪些"
         for stmt in ast.walk(info.tree):
             if isinstance(stmt, ast.Import):
                 for alias in stmt.names:
                     target = self.by_dotted.get(alias.name)
                     if target is not None:
-                        self._add_edge(info.rel, target.rel, "import")
+                        shown = f"{alias.name} as {alias.asname}" if alias.asname else alias.name
+                        self._add_edge(
+                            info.rel, target.rel, "import", line=stmt.lineno, symbol=shown
+                        )
                     if alias.asname:
                         info.bindings[alias.asname] = ("module", alias.name)
                     else:
@@ -485,13 +489,18 @@ class PythonAnalyzer:
                 mod_info = self.by_dotted.get(module)
                 for alias in stmt.names:
                     bound = alias.asname or alias.name
+                    shown = f"{alias.name} as {alias.asname}" if alias.asname else alias.name
                     # from m import x:x 可能是子模块,也可能是 m 内的符号
                     sub = self.by_dotted.get(f"{module}.{alias.name}" if module else alias.name)
                     if sub is not None:
-                        self._add_edge(info.rel, sub.rel, "import")
+                        self._add_edge(
+                            info.rel, sub.rel, "import", line=stmt.lineno, symbol=shown
+                        )
                         info.bindings[bound] = ("module", sub.dotted)
                     elif mod_info is not None:
-                        self._add_edge(info.rel, mod_info.rel, "import")
+                        self._add_edge(
+                            info.rel, mod_info.rel, "import", line=stmt.lineno, symbol=shown
+                        )
                         sym = mod_info.symbols.get(alias.name)
                         if sym:
                             info.bindings[bound] = ("symbol", sym)
@@ -913,6 +922,7 @@ class PythonAnalyzer:
         confidence: str = "certain",
         line: int | None = None,
         via: str | None = None,
+        symbol: str | None = None,
     ) -> None:
         if source == target:
             return
@@ -931,6 +941,7 @@ class PythonAnalyzer:
                 via=via,
             )
         self.edges[key].add_line(line)
+        self.edges[key].add_symbol(symbol)
 
 
 def analyze_python_project(root: str | Path, deep: bool = False, on_progress=None) -> Analysis:

@@ -14,13 +14,17 @@ from typing import Any
 # v2: 新增顶层 entrypoints(静态识别的框架入口)与 Java 侧 method_sig_map(增量解析用)
 # v3: call 边新增 lines(调用点在源文件中的行号,去重升序,上限 20 个)
 # v4: 节点新增 role("data"=核心数据对象)与 fields(字段清单);边新增 via(框架隐形边标注)
-SCHEMA_VERSION = 4
+# v5: import 边新增 symbols(具体导入的符号名清单)与 lines(导入语句行号)
+SCHEMA_VERSION = 5
 
 # 数据对象最多记录的字段数
 MAX_NODE_FIELDS = 40
 
 # 每条边最多记录的调用点行号数(防止热点边撑大产物)
 MAX_EDGE_LINES = 20
+
+# 每条 import 边最多记录的符号数
+MAX_EDGE_SYMBOLS = 30
 
 
 @dataclass
@@ -70,6 +74,8 @@ class Edge:
     lines: list[int] = field(default_factory=list)
     # v4: 框架隐形边标注:di | task | event | mq(普通边为 None)
     via: str | None = None
+    # v5: import 边具体导入的符号名(去重保序,上限 MAX_EDGE_SYMBOLS)
+    symbols: list[str] = field(default_factory=list)
 
     def key(self) -> tuple[str, str, str]:
         return (self.source, self.target, self.type)
@@ -77,6 +83,10 @@ class Edge:
     def add_line(self, line: int | None) -> None:
         if line is not None and line not in self.lines and len(self.lines) < MAX_EDGE_LINES:
             self.lines.append(line)
+
+    def add_symbol(self, symbol: str | None) -> None:
+        if symbol and symbol not in self.symbols and len(self.symbols) < MAX_EDGE_SYMBOLS:
+            self.symbols.append(symbol)
 
     def to_dict(self) -> dict[str, Any]:
         d = {
@@ -91,6 +101,8 @@ class Edge:
             d["lines"] = sorted(self.lines)
         if self.via:
             d["via"] = self.via
+        if self.symbols:
+            d["symbols"] = self.symbols
         return d
 
 

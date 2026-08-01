@@ -27,6 +27,17 @@ def test_import_edge_resolved(src_layout_analysis: dict) -> None:
     assert ("app.py", "src/pkg/mod.py") in _edges(src_layout_analysis, "import")
 
 
+def test_import_edge_records_symbols_and_line(src_layout_analysis: dict) -> None:
+    """v5:import 边应带上具体导入的符号名与导入语句行号。"""
+    edge = next(
+        e
+        for e in src_layout_analysis["edges"]
+        if e["type"] == "import" and e["source"] == "app.py" and e["target"] == "src/pkg/mod.py"
+    )
+    assert set(edge.get("symbols", [])) == {"Greeter", "hello"}
+    assert edge.get("lines") == [3], "行号应是 import 语句所在行"
+
+
 def test_cross_package_call_resolved(src_layout_analysis: dict) -> None:
     calls = _edges(src_layout_analysis, "call")
     assert ("app.py::main", "src/pkg/mod.py::hello") in calls, "跨包函数调用应解析成功"

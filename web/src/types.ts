@@ -30,10 +30,12 @@ export interface RawEdge {
   type: EdgeType;
   weight: number;
   confidence?: EdgeConfidence;
-  /** 调用点行号(source 所在文件内,schema v3 起,call 边才有) */
+  /** 调用点/导入语句行号(source 所在文件内,schema v3 起) */
   lines?: number[] | null;
   /** v4:框架隐形边标注 di|task|event|mq(普通边为空) */
   via?: string | null;
+  /** v5:import 边具体导入的符号名清单 */
+  symbols?: string[] | null;
 }
 
 export interface PositionEntry {

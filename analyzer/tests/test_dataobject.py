@@ -13,8 +13,8 @@ def _find(tree: dict, node_id: str) -> dict | None:
     return None
 
 
-def test_schema_version_is_4(sample_analysis):
-    assert sample_analysis["schema_version"] == SCHEMA_VERSION == 4
+def test_schema_version_is_5(sample_analysis):
+    assert sample_analysis["schema_version"] == SCHEMA_VERSION == 5
 
 
 def test_dataclass_detected(sample_analysis):

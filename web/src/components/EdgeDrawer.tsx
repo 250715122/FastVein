@@ -2,6 +2,8 @@ import { VIA_LABELS } from "../model";
 import { useAppStore } from "../store/appStore";
 
 const TYPE_LABEL: Record<string, string> = { call: "调用", import: "导入", inherit: "继承" };
+// 行号在不同边类型下的语义
+const LINE_LABEL: Record<string, string> = { call: "调用点", import: "导入处", inherit: "声明处" };
 
 const VIA_DESC: Record<string, string> = {
   di: "经依赖注入(运行时由框架装配,源码中无直接调用)",
@@ -20,16 +22,19 @@ export default function EdgeDrawer() {
 
   if (!edge || !idx) return null;
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
-  const fileOf = (id: string) => idx.nodeMap.get(id)?.path ?? null;
-  // 方法的父路径:文件路径 + 外层类限定(id 去掉最后一段名字)
+  // 父路径:方法/类 = 文件路径 + 外层类限定;模块(文件)= 所在目录
   const parentOf = (id: string) => {
     const sep = id.indexOf("::");
-    if (sep < 0) return "";
+    if (sep < 0) {
+      const slash = id.lastIndexOf("/");
+      return slash > 0 ? id.slice(0, slash) : "";
+    }
     const file = id.slice(0, sep);
     const qual = id.slice(sep + 2).split(".");
     qual.pop();
     return qual.length ? `${file}::${qual.join(".")}` : file;
   };
+  const fileOf = (id: string) => idx.nodeMap.get(id)?.path ?? null;
   // 跳转时抽屉自动让路,避免盖住目标代码/图
   const jumpNode = (id: string) => {
     close();
@@ -39,6 +44,12 @@ export default function EdgeDrawer() {
     close();
     void openFileAtLine(path, line);
   };
+  const endpoint = (id: string) => (
+    <button className="leaf-node" onClick={() => jumpNode(id)} title={id}>
+      <span className="leaf-name">{nameOf(id)}</span>
+      {parentOf(id) && <span className="leaf-parent">{parentOf(id)}</span>}
+    </button>
+  );
 
   return (
     <aside className="ai-drawer edge-drawer">
@@ -60,35 +71,40 @@ export default function EdgeDrawer() {
         <ul className="edge-leaf-list">
           {edge.leaves.map((l, i) => {
             const srcFile = fileOf(l.source);
+            const hasBadge = l.weight > 1 || l.via || l.confidence === "heuristic";
             return (
               <li key={i}>
                 <div className="leaf-pair">
-                  <button className="leaf-node" onClick={() => jumpNode(l.source)} title={l.source}>
-                    <span className="leaf-name">{nameOf(l.source)}</span>
-                    {parentOf(l.source) && (
-                      <span className="leaf-parent">{parentOf(l.source)}</span>
-                    )}
-                  </button>
+                  {endpoint(l.source)}
                   <span className="leaf-arrow">→</span>
-                  <button className="leaf-node" onClick={() => jumpNode(l.target)} title={l.target}>
-                    <span className="leaf-name">{nameOf(l.target)}</span>
-                    {parentOf(l.target) && (
-                      <span className="leaf-parent">{parentOf(l.target)}</span>
-                    )}
-                  </button>
-                  {l.weight > 1 && <span className="leaf-weight">× {l.weight}</span>}
-                  {l.via && (
-                    <span className="leaf-via" title={VIA_DESC[l.via] ?? l.via}>
-                      {VIA_LABELS[l.via] ?? l.via}
-                    </span>
-                  )}
-                  {!l.via && l.confidence === "heuristic" && (
-                    <span className="leaf-heur">启发式</span>
-                  )}
+                  {endpoint(l.target)}
                 </div>
+                {hasBadge && (
+                  <div className="leaf-badges">
+                    {l.weight > 1 && <span className="leaf-weight">× {l.weight}</span>}
+                    {l.via && (
+                      <span className="leaf-via" title={VIA_DESC[l.via] ?? l.via}>
+                        {VIA_LABELS[l.via] ?? l.via}
+                      </span>
+                    )}
+                    {!l.via && l.confidence === "heuristic" && (
+                      <span className="leaf-heur">启发式</span>
+                    )}
+                  </div>
+                )}
+                {!!l.symbols?.length && (
+                  <div className="leaf-symbols">
+                    <span className="leaf-meta-label">导入了</span>
+                    {l.symbols.map((s) => (
+                      <code key={s} className="leaf-symbol">
+                        {s}
+                      </code>
+                    ))}
+                  </div>
+                )}
                 {srcFile && !!l.lines?.length && (
                   <div className="leaf-lines">
-                    调用点:
+                    <span className="leaf-meta-label">{LINE_LABEL[l.type] ?? "位置"}</span>
                     {l.lines.map((ln) => (
                       <button
                         key={ln}

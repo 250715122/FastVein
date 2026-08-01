@@ -283,8 +283,9 @@ function collectFile(sf) {
 // ---------- 边 ----------
 
 const MAX_EDGE_LINES = 20;
+const MAX_EDGE_SYMBOLS = 30;
 
-function addEdge(source, target, type, line = null) {
+function addEdge(source, target, type, line = null, symbols = null) {
   if (source === target) return;
   const key = `${source}|${target}|${type}`;
   let e = edges.get(key);
@@ -293,6 +294,13 @@ function addEdge(source, target, type, line = null) {
   } else {
     e = { source, target, type, weight: 1, confidence: "certain" };
     edges.set(key, e);
+  }
+  if (symbols?.length) {
+    e.symbols ??= [];
+    for (const s of symbols) {
+      if (e.symbols.length >= MAX_EDGE_SYMBOLS) break;
+      if (!e.symbols.includes(s)) e.symbols.push(s);
+    }
   }
   if (line != null) {
     e.lines ??= [];
@@ -367,7 +375,29 @@ function resolveEdges(sf) {
       if (resolved) {
         const targetRel = rel(resolved);
         if (!targetRel.startsWith("..") && positionIndex[targetRel] !== undefined) {
-          addEdge(fileRel, targetRel, "import");
+          // v5:收集具体导入了哪些符号(默认导入/命名空间/命名导入)
+          const symbols = [];
+          const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+          if (clause) {
+            if (clause.name) symbols.push(clause.name.text);
+            const nb = clause.namedBindings;
+            if (nb && ts.isNamespaceImport(nb)) symbols.push(`* as ${nb.name.text}`);
+            if (nb && ts.isNamedImports(nb)) {
+              for (const el of nb.elements) {
+                symbols.push(
+                  el.propertyName ? `${el.propertyName.text} as ${el.name.text}` : el.name.text,
+                );
+              }
+            }
+          } else if (ts.isExportDeclaration(node)) {
+            const ec = node.exportClause;
+            if (ec && ts.isNamedExports(ec)) {
+              for (const el of ec.elements) symbols.push(el.name.text);
+            } else {
+              symbols.push("*");
+            }
+          }
+          addEdge(fileRel, targetRel, "import", lineOf(sf, node.getStart(sf)), symbols);
         }
       }
     }
@@ -464,7 +494,7 @@ const edgeList = [...edges.values()].sort(
 entrypoints.sort((a, b) => (a.kind + a.path + a.node).localeCompare(b.kind + b.path + b.node));
 
 const result = {
-  schema_version: 4,
+  schema_version: 5,
   project: {
     name: path.basename(ROOT),
     root: ROOT,
