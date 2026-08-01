@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isNoiseNode, kindIcon, pathFromRoot } from "../model";
 import { useAppStore } from "../store/appStore";
 import type { TreeNode } from "../types";
@@ -62,6 +62,14 @@ export default function TreeSidebar() {
   const focusId = useAppStore((s) => s.focusId);
   const selectedId = useAppStore((s) => s.selectedId);
   const [expanded, setExpanded] = useState<Set<string>>(new Set(["root"]));
+  const asideRef = useRef<HTMLElement>(null);
+
+  // 选中变化时把选中行滚进可视区(祖先链已在同一次提交里展开,DOM 就绪);
+  // 侧栏后开也能定位:挂载时该 effect 会跑一次
+  useEffect(() => {
+    if (!selectedId) return;
+    asideRef.current?.querySelector(".tree-row.selected")?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
   // 焦点/选中变化时,自动展开其祖先链,保证在树里可见
   const ancestorIds = useMemo(() => {
@@ -96,7 +104,7 @@ export default function TreeSidebar() {
     });
 
   return (
-    <aside className="tree-sidebar">
+    <aside className="tree-sidebar" ref={asideRef}>
       <Row node={analysis.tree} depth={0} expanded={expanded} toggle={toggle} />
     </aside>
   );
