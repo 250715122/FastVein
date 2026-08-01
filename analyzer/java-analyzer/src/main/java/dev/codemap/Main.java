@@ -8,12 +8,17 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.ArrayInitializerExpr;
+import com.github.javaparser.ast.expr.ClassExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.MethodReferenceExpr;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.NormalAnnotationExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.expr.SingleMemberAnnotationExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
+import com.github.javaparser.ast.expr.TypeExpr;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -62,9 +67,12 @@ public class Main {
         String source, target, type;
         int weight = 1;
         List<Integer> lines;  // 调用点行号(去重升序,上限 MAX_EDGE_LINES),无则不输出
-        String via;           // v4: 框架隐形边标注 di|task|event|mq
+        String via;           // v4: 框架隐形边标注 di|task|event|mq|factory
         String confidence;    // 框架边为 heuristic,普通边不输出(默认 certain)
         List<String> symbols; // v5: import 边具体导入的符号名,无则不输出
+        // import 边:导入符号在 source 文件内的使用点行号(不含 import 语句行),
+        // 与 Python 分析器的 ref_lines 对等,支撑"仅导入未检出调用"的人工追查
+        List<Integer> ref_lines;
         EdgeDto(String s, String t, String ty) { source = s; target = t; type = ty; }
     }
 
@@ -95,6 +103,7 @@ public class Main {
     final Map<String, List<PosEntry>> positionIndex = new LinkedHashMap<>();
     final List<EntryDto> entrypoints = new ArrayList<>();
     final Set<String> allNodeIds = new HashSet<>();
+    final Set<String> functionNodeIds = new HashSet<>();  // 类引用逃逸只在方法体内检测
     /** 增量模式下需要重新符号解析的文件;null 表示全量 */
     Set<String> dirtyFiles = null;
     int nodeCount = 0;
@@ -534,6 +543,7 @@ public class Main {
                 .map(c -> c.getContent().replaceAll("(?m)^\\s*\\*\\s?", "").trim()).orElse(null);
         parent.children.add(node);
         allNodeIds.add(id);
+        functionNodeIds.add(id);
         nodeCount++;
         if (node.start_line != null) index.add(new PosEntry(node.start_line, node.end_line, id));
 
@@ -549,6 +559,12 @@ public class Main {
             // public static void main -> 程序入口
             if (md.getNameAsString().equals("main") && md.isStatic() && md.isPublic()) {
                 entrypoints.add(new EntryDto("main", "", "java " + classQual, id));
+            }
+            // Spring @Scheduled 定时任务:运行时由调度器触发、代码内无上游,
+            // 与 Python 侧 APScheduler 识别对等,避免看起来像"死代码"
+            if (md.getAnnotationByName("Scheduled").isPresent()) {
+                entrypoints.add(new EntryDto("main", "",
+                        "@Scheduled " + classQual + "." + md.getNameAsString(), id));
             }
         }
 
@@ -566,12 +582,15 @@ public class Main {
 
     void resolveImports() {
         for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
+            // 代码中实际绑定的名字 -> import 边(普通导入=简单类名,静态导入=成员名)
+            Map<String, EdgeDto> boundToEdge = new HashMap<>();
             for (ImportDeclaration imp : e.getValue().getImports()) {
                 if (imp.isAsterisk()) continue;
                 String name = imp.getNameAsString();
+                String bound = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
                 // 静态导入 a.b.C.member -> 去掉最后一段再查类型
                 String target = typeToModule.get(name);
-                String symbol = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : name;
+                String symbol = bound;
                 if (target == null && imp.isStatic() && name.contains(".")) {
                     String owner = name.substring(0, name.lastIndexOf('.'));
                     target = typeToModule.get(owner);
@@ -582,13 +601,43 @@ public class Main {
                 if (target != null && !target.equals(e.getKey())) {
                     Integer line = imp.getBegin().map(p -> p.line).orElse(null);
                     addEdge(e.getKey(), target, "import", line, symbol);
+                    boundToEdge.put(bound, edges.get(e.getKey() + "|" + target + "|import"));
                 }
             }
+            if (boundToEdge.isEmpty()) continue;
+            // 使用点扫描(与 Python 的 ref_lines 对等):类型引用 / 名字引用 / 无宿主的静态导入方法调用
+            CompilationUnit cu = e.getValue();
+            cu.findAll(ClassOrInterfaceType.class).forEach(t ->
+                    addRefLine(boundToEdge.get(t.getNameAsString()),
+                            t.getBegin().map(p -> p.line).orElse(null)));
+            cu.findAll(NameExpr.class).forEach(n ->
+                    addRefLine(boundToEdge.get(n.getNameAsString()),
+                            n.getBegin().map(p -> p.line).orElse(null)));
+            cu.findAll(MethodCallExpr.class).forEach(c -> {
+                if (c.getScope().isEmpty()) {
+                    addRefLine(boundToEdge.get(c.getNameAsString()),
+                            c.getBegin().map(p -> p.line).orElse(null));
+                }
+            });
+        }
+    }
+
+    /** import 语句本身的行(已记在 lines)不算使用点。 */
+    void addRefLine(EdgeDto ed, Integer line) {
+        if (ed == null || line == null || (ed.lines != null && ed.lines.contains(line))) return;
+        if (ed.ref_lines == null) ed.ref_lines = new ArrayList<>();
+        if (ed.ref_lines.size() < MAX_EDGE_LINES && !ed.ref_lines.contains(line)) {
+            ed.ref_lines.add(line);
+            Collections.sort(ed.ref_lines);
         }
     }
 
     void resolveInheritsAndCalls() {
         int done = 0;
+        // 类引用逃逸(与 Python via=factory 对齐):方法体内把项目内的类当值交出
+        // (X.class 字面量、X::new 构造引用、X::method 方法引用),运行时经调用方
+        // 实例化/回调 -> 延后落 heuristic 边,已有真实调用边的 (source,target) 不重复记
+        Set<String> factoryRefs = new LinkedHashSet<>();  // "src|tgt|line"
         for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
             String relPath = e.getKey();
             CompilationUnit cu = e.getValue();
@@ -632,7 +681,52 @@ public class Main {
                     }
                 } catch (Throwable ignored) { }
             });
+
+            // X.class 字面量:类被当值交出(工厂映射/反射注册/返回值)
+            cu.findAll(ClassExpr.class).forEach(ce -> {
+                try {
+                    String qn = ce.getType().resolve().asReferenceType().getQualifiedName();
+                    collectFactoryRef(relPath, ce, typeToClassId.get(qn), factoryRefs);
+                } catch (Throwable ignored) { }
+            });
+            // 方法引用:X::new 记到类,X::method 记到具体方法(找不到精确签名退回类)
+            cu.findAll(MethodReferenceExpr.class).forEach(mr -> {
+                try {
+                    String targetId = null;
+                    if ("new".equals(mr.getIdentifier())) {
+                        if (mr.getScope() instanceof TypeExpr te) {
+                            String qn = te.getType().resolve().asReferenceType().getQualifiedName();
+                            targetId = typeToClassId.get(qn);
+                        }
+                    } else {
+                        var rm = mr.resolve();
+                        targetId = methodSigToId.get(rm.getQualifiedSignature());
+                        if (targetId == null) targetId = typeToClassId.get(rm.declaringType().getQualifiedName());
+                    }
+                    collectFactoryRef(relPath, mr, targetId, factoryRefs);
+                } catch (Throwable ignored) { }
+            });
         }
+
+        // 延后落边:同 (source,target) 已有真实调用边则跳过,不虚增权重、不污染 via
+        for (String refKey : factoryRefs) {
+            int a = refKey.indexOf('|'), b = refKey.lastIndexOf('|');
+            String src = refKey.substring(0, a), tgt = refKey.substring(a + 1, b);
+            String ln = refKey.substring(b + 1);
+            Integer line = "null".equals(ln) ? null : Integer.valueOf(ln);
+            EdgeDto ex = edges.get(src + "|" + tgt + "|call");
+            if (ex != null && !"factory".equals(ex.via)) continue;
+            addFrameworkEdge(src, tgt, line, "factory");
+        }
+    }
+
+    /** 记录一处类引用逃逸;仅方法体内(类级注解/字段初始化不算,与 Python 跳过模块级一致)。 */
+    void collectFactoryRef(String relPath, Node n, String targetId, Set<String> out) {
+        if (targetId == null) return;
+        String src = enclosingId(relPath, n);
+        if (src == null || src.equals(targetId) || !functionNodeIds.contains(src)) return;
+        Integer line = n.getBegin().map(p -> p.line).orElse(null);
+        out.add(src + "|" + targetId + "|" + line);
     }
 
     // ---------- 框架隐形边(Spring DI / 事件 / MQ,纯语法,heuristic + via 标注) ----------
