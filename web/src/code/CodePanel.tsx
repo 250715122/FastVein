@@ -83,7 +83,10 @@ export default function CodePanel({
         },
       },
     ]);
-    ed.revealLineNearTop(hl.start);
+    // 单行跳转(点行号)居中显示,上下文都看得到;多行范围(选中函数/类)
+    // 仍靠上,函数头对齐顶部、函数体尽量落在视口内
+    if (hl.end > hl.start) ed.revealLineNearTop(hl.start);
+    else ed.revealLineInCenter(hl.start);
   };
 
   const onMount: OnMount = (ed) => {
