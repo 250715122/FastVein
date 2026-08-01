@@ -468,6 +468,8 @@ class PythonAnalyzer:
 
     def _resolve_imports(self, info: _ModuleInfo) -> None:
         # v5:记录导入语句行号与具体导入的符号名,供边明细展示"导入了哪些"
+        # 绑定名 -> import 边 key,供后面扫描"符号使用点"(ref_lines)
+        bound_to_key: dict[str, tuple[str, str, str]] = {}
         for stmt in ast.walk(info.tree):
             if isinstance(stmt, ast.Import):
                 for alias in stmt.names:
@@ -477,6 +479,8 @@ class PythonAnalyzer:
                         self._add_edge(
                             info.rel, target.rel, "import", line=stmt.lineno, symbol=shown
                         )
+                        bound = alias.asname or alias.name.split(".")[0]
+                        bound_to_key[bound] = (info.rel, target.rel, "import")
                     if alias.asname:
                         info.bindings[alias.asname] = ("module", alias.name)
                     else:
@@ -497,13 +501,27 @@ class PythonAnalyzer:
                             info.rel, sub.rel, "import", line=stmt.lineno, symbol=shown
                         )
                         info.bindings[bound] = ("module", sub.dotted)
+                        bound_to_key[bound] = (info.rel, sub.rel, "import")
                     elif mod_info is not None:
                         self._add_edge(
                             info.rel, mod_info.rel, "import", line=stmt.lineno, symbol=shown
                         )
+                        bound_to_key[bound] = (info.rel, mod_info.rel, "import")
                         sym = mod_info.symbols.get(alias.name)
                         if sym:
                             info.bindings[bound] = ("symbol", sym)
+        # 使用点扫描:导入符号在模块内被引用的行号(工厂映射/类型注解/返回类引用
+        # 等"仅导入未检出调用"的情况靠它人工追查)。import 语句行本身不算
+        if bound_to_key:
+            for node in ast.walk(info.tree):
+                if (
+                    isinstance(node, ast.Name)
+                    and isinstance(node.ctx, ast.Load)
+                    and node.id in bound_to_key
+                ):
+                    edge = self.edges.get(bound_to_key[node.id])
+                    if edge is not None and node.lineno not in edge.lines:
+                        edge.add_ref_line(node.lineno)
 
     # ---------- 第二遍 a:inherit ----------
 

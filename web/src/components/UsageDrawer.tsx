@@ -50,7 +50,8 @@ export default function UsageDrawer() {
     <aside className="ai-drawer edge-drawer usage-drawer">
       <div className="ai-head">
         <span className="ai-title">
-          用法:{nameOf(nodeId)} 被谁使用({usages.total} 处)
+          用法:{nameOf(nodeId)}({usages.callCount} 处调用
+          {usages.importOnly.length > 0 && ` · ${usages.importOnly.length} 个仅导入`})
         </span>
         <button className="btn" onClick={close}>
           关闭
@@ -106,32 +107,25 @@ export default function UsageDrawer() {
             </ul>
           </section>
         ))}
-        {usages.imports.length > 0 && (
+        {usages.importOnly.length > 0 && (
           <section className="usage-group">
             <div className="usage-target">
-              <span className="usage-group-title">被谁导入({usages.imports.length})</span>
+              <span
+                className="usage-group-title"
+                title="导入了该节点但未检出任何直接调用:可能作为工厂映射、类型注解、返回值等被间接使用,点「使用点」行号人工确认"
+              >
+                仅导入,未检出直接调用({usages.importOnly.length})
+              </span>
             </div>
+            <p className="usage-hint">
+              可能作为工厂映射 / 类型注解 / 返回值等间接使用,点「使用点」行号确认
+            </p>
             <ul className="edge-leaf-list">
-              {usages.imports.map((r, i) => {
+              {usages.importOnly.map((r, i) => {
                 const srcFile = fileOf(r.source);
                 return (
                   <li key={i}>
-                    <div className="usage-ref">
-                      {endpoint(r.source)}
-                      <span className="usage-ref-meta">
-                        {srcFile &&
-                          r.lines?.map((ln) => (
-                            <button
-                              key={ln}
-                              className="btn mini"
-                              onClick={() => jumpLine(srcFile, ln)}
-                              title={`${srcFile}:${ln}`}
-                            >
-                              L{ln}
-                            </button>
-                          ))}
-                      </span>
-                    </div>
+                    <div className="usage-ref">{endpoint(r.source)}</div>
                     {!!r.symbols?.length && (
                       <div className="leaf-symbols">
                         <span className="leaf-meta-label">导入了</span>
@@ -140,6 +134,40 @@ export default function UsageDrawer() {
                             {s}
                           </code>
                         ))}
+                      </div>
+                    )}
+                    {srcFile && (!!r.lines?.length || !!r.ref_lines?.length) && (
+                      <div className="leaf-lines">
+                        {!!r.lines?.length && (
+                          <>
+                            <span className="leaf-meta-label">导入处</span>
+                            {r.lines.map((ln) => (
+                              <button
+                                key={ln}
+                                className="btn mini"
+                                onClick={() => jumpLine(srcFile, ln)}
+                                title={`${srcFile}:${ln}`}
+                              >
+                                L{ln}
+                              </button>
+                            ))}
+                          </>
+                        )}
+                        {!!r.ref_lines?.length && (
+                          <>
+                            <span className="leaf-meta-label">使用点</span>
+                            {r.ref_lines.map((ln) => (
+                              <button
+                                key={ln}
+                                className="btn mini"
+                                onClick={() => jumpLine(srcFile, ln)}
+                                title={`${srcFile}:${ln}`}
+                              >
+                                L{ln}
+                              </button>
+                            ))}
+                          </>
+                        )}
                       </div>
                     )}
                   </li>

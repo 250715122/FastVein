@@ -76,6 +76,9 @@ class Edge:
     via: str | None = None
     # v5: import 边具体导入的符号名(去重保序,上限 MAX_EDGE_SYMBOLS)
     symbols: list[str] = field(default_factory=list)
+    # import 边:导入符号在 source 模块内的使用点行号(不含 import 语句行)。
+    # 支撑"仅导入未检出调用"的人工追查(工厂映射/类型注解/返回类引用等)
+    ref_lines: list[int] = field(default_factory=list)
 
     def key(self) -> tuple[str, str, str]:
         return (self.source, self.target, self.type)
@@ -83,6 +86,14 @@ class Edge:
     def add_line(self, line: int | None) -> None:
         if line is not None and line not in self.lines and len(self.lines) < MAX_EDGE_LINES:
             self.lines.append(line)
+
+    def add_ref_line(self, line: int | None) -> None:
+        if (
+            line is not None
+            and line not in self.ref_lines
+            and len(self.ref_lines) < MAX_EDGE_LINES
+        ):
+            self.ref_lines.append(line)
 
     def add_symbol(self, symbol: str | None) -> None:
         if symbol and symbol not in self.symbols and len(self.symbols) < MAX_EDGE_SYMBOLS:
@@ -103,6 +114,8 @@ class Edge:
             d["via"] = self.via
         if self.symbols:
             d["symbols"] = self.symbols
+        if self.ref_lines:
+            d["ref_lines"] = sorted(self.ref_lines)
         return d
 
 

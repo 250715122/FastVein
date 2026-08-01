@@ -36,6 +36,7 @@ def test_import_edge_records_symbols_and_line(src_layout_analysis: dict) -> None
     )
     assert set(edge.get("symbols", [])) == {"Greeter", "hello"}
     assert edge.get("lines") == [3], "行号应是 import 语句所在行"
+    assert edge.get("ref_lines") == [7, 8], "使用点应是符号在模块内被引用的行(不含 import 行)"
 
 
 def test_cross_package_call_resolved(src_layout_analysis: dict) -> None:

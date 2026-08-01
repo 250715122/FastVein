@@ -250,9 +250,11 @@ export interface UsageGroup {
 export interface UsagesResult {
   /** call/inherit/框架边,按被调目标分组,次数降序 */
   groups: UsageGroup[];
-  /** 被谁导入(import 边,v5 起带 symbols) */
-  imports: RawEdge[];
-  /** 引用总处数 */
+  /** 仅导入、未检出任何调用的文件(调用必然伴随导入,已在调用组的文件不重复列) */
+  importOnly: RawEdge[];
+  /** 调用/继承/框架边总处数 */
+  callCount: number;
+  /** 引用总处数(调用处 + 仅导入文件数) */
   total: number;
 }
 
@@ -282,9 +284,13 @@ export function computeUsages(analysis: Analysis, idx: TreeIndex, nodeId: string
   }
   const groups = [...byTarget.values()].sort((a, b) => b.count - a.count);
   for (const g of groups) g.refs.sort((a, b) => a.source.localeCompare(b.source));
-  imports.sort((a, b) => a.source.localeCompare(b.source));
-  const total = groups.reduce((s, g) => s + g.refs.length, 0) + imports.length;
-  return { groups, imports, total };
+  // 调用 ⇒ 必然导入:已在调用组出现的文件不再重复列,只留"仅导入"差集提醒人工确认
+  const callerFiles = new Set(groups.flatMap((g) => g.refs.map((r) => r.source.split("::")[0])));
+  const importOnly = imports
+    .filter((e) => !callerFiles.has(e.source.split("::")[0]))
+    .sort((a, b) => a.source.localeCompare(b.source));
+  const callCount = groups.reduce((s, g) => s + g.refs.length, 0);
+  return { groups, importOnly, callCount, total: callCount + importOnly.length };
 }
 
 /** 路径查询结果:节点链 + 沿途的边;direction 标记实际找到的方向 */

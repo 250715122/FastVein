@@ -36,6 +36,8 @@ export interface RawEdge {
   via?: string | null;
   /** v5:import 边具体导入的符号名清单 */
   symbols?: string[] | null;
+  /** import 边:导入符号在 source 模块内的使用点行号(不含 import 语句行) */
+  ref_lines?: number[] | null;
 }
 
 export interface PositionEntry {
