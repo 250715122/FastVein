@@ -143,6 +143,8 @@ interface AppState {
   ctxMenu: CtxMenuState | null;
   /** 点击聚合边后展示的明细(null=关闭) */
   edgeDetail: AggEdge | null;
+  /** 用法清单(被谁调用/导入)的目标节点 id(null=关闭) */
+  usagesNodeId: string | null;
   /** 最近打开的文件路径(新的在前) */
   recentFiles: string[];
   /** 最近访问过的节点 id(搜索加权用,新的在前) */
@@ -193,6 +195,8 @@ interface AppState {
   closeCtxMenu: () => void;
   openEdgeDetail: (edge: AggEdge) => void;
   closeEdgeDetail: () => void;
+  openUsages: (nodeId: string) => void;
+  closeUsages: () => void;
   /** 打开文件并把某一行滚动到高亮位置(边明细跳转调用点用) */
   openFileAtLine: (path: string, line: number) => Promise<void>;
   /** 打开文件(最近文件 tab 用),不改动图选中态 */
@@ -330,6 +334,7 @@ export const useAppStore = create<AppState>((set, get) => {
     sidebarOpen: loadSavedSidebar(),
     ctxMenu: null,
     edgeDetail: null,
+    usagesNodeId: null,
     recentFiles: [],
     recentNodeIds: [],
     pathFrom: null,
@@ -575,6 +580,7 @@ export const useAppStore = create<AppState>((set, get) => {
         entryOpen: false,
         ctxMenu: null,
         edgeDetail: null,
+        usagesNodeId: null,
         recentFiles: [],
         recentNodeIds: [],
         pathFrom: null,
@@ -601,6 +607,7 @@ export const useAppStore = create<AppState>((set, get) => {
         entryOpen: false,
         ctxMenu: null,
         edgeDetail: null,
+        usagesNodeId: null,
         recentFiles: [],
         recentNodeIds: [],
         pathFrom: null,
@@ -645,8 +652,13 @@ export const useAppStore = create<AppState>((set, get) => {
     openCtxMenu: (nodeId, x, y) => set({ ctxMenu: { nodeId, x, y } }),
     closeCtxMenu: () => set({ ctxMenu: null }),
 
-    openEdgeDetail: (edge) => set({ edgeDetail: edge, entryOpen: false, healthOpen: false }),
+    openEdgeDetail: (edge) =>
+      set({ edgeDetail: edge, usagesNodeId: null, entryOpen: false, healthOpen: false }),
     closeEdgeDetail: () => set({ edgeDetail: null }),
+
+    openUsages: (nodeId) =>
+      set({ usagesNodeId: nodeId, edgeDetail: null, entryOpen: false, healthOpen: false }),
+    closeUsages: () => set({ usagesNodeId: null }),
 
     openFileAtLine: async (path, line) => {
       try {

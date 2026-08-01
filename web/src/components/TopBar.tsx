@@ -20,6 +20,7 @@ export default function TopBar() {
   const startNewProject = useAppStore((s) => s.startNewProject);
   const openOverview = useAppStore((s) => s.openOverview);
   const openExplain = useAppStore((s) => s.openExplain);
+  const openUsages = useAppStore((s) => s.openUsages);
   const toggleEntryPanel = useAppStore((s) => s.toggleEntryPanel);
   const toggleHealthPanel = useAppStore((s) => s.toggleHealthPanel);
   const canBack = useAppStore((s) => s.past.length > 0);
@@ -231,6 +232,13 @@ export default function TopBar() {
             title="查看从该节点出发的调用链"
           >
             看调用链
+          </button>
+          <button
+            className="btn"
+            onClick={() => openUsages(selectedNode.id)}
+            title="查找用法:列出谁调用/继承/导入了该节点(含其内部方法),按被调方法分组"
+          >
+            用法
           </button>
           <button
             className="btn ai"

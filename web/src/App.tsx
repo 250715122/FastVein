@@ -11,6 +11,7 @@ import StaleBanner from "./components/StaleBanner";
 import TopBar from "./components/TopBar";
 import TourGuide from "./components/TourGuide";
 import TreeSidebar from "./components/TreeSidebar";
+import UsageDrawer from "./components/UsageDrawer";
 import WalkPanel from "./components/WalkPanel";
 import DataPanel from "./components/DataPanel";
 import FilterBar from "./graph/FilterBar";
@@ -274,6 +275,7 @@ export default function App() {
       <EntryDrawer />
       <HealthDrawer />
       <EdgeDrawer />
+      <UsageDrawer />
       <ContextMenu />
     </div>
   );

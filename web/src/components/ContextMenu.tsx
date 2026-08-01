@@ -14,6 +14,7 @@ export default function ContextMenu() {
   const drillNode = useAppStore((s) => s.drillNode);
   const toggleExpand = useAppStore((s) => s.toggleExpand);
   const chainFromNodeId = useAppStore((s) => s.chainFromNodeId);
+  const openUsages = useAppStore((s) => s.openUsages);
   const setPathFrom = useAppStore((s) => s.setPathFrom);
   const runPathTo = useAppStore((s) => s.runPathTo);
   const openExplain = useAppStore((s) => s.openExplain);
@@ -69,6 +70,7 @@ export default function ContextMenu() {
         mode === "structure" &&
         item(expandedIds.includes(node.id) ? "收起(原图)" : "原图展开", () => toggleExpand(node))}
       {item("看调用链", () => chainFromNodeId(node.id))}
+      {item("查看用法(被谁调用)", () => openUsages(node.id))}
       {item("场景走读(从此节点)", () => startWalkthrough(node.id))}
       <div className="ctx-sep" />
       {item("路径查询:设为起点", () => setPathFrom(node.id))}

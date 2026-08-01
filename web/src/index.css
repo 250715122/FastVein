@@ -1353,6 +1353,52 @@ body {
   margin-top: 5px;
 }
 
+/* ---------- 用法清单抽屉 ---------- */
+.usage-group {
+  margin-bottom: 16px;
+}
+.usage-target {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #232838;
+}
+.usage-target .leaf-node {
+  font-size: 13px;
+  font-weight: 600;
+}
+.usage-count {
+  flex-shrink: 0;
+  color: #9aa1af;
+  font-size: 11px;
+}
+.usage-group-title {
+  color: #c9cedb;
+  font-size: 13px;
+  font-weight: 600;
+}
+.usage-ref {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usage-ref .leaf-node {
+  min-width: 0;
+  flex: 1;
+}
+.usage-ref-meta {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 /* ---------- 代码区:最近文件 tab 与大纲 ---------- */
 .file-tabs {
   display: flex;

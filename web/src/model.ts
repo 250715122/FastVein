@@ -166,9 +166,24 @@ export function buildCallChain(
     inc.get(e.target)!.push(e);
   }
 
+  // 多源起点:调用边挂在方法级叶子上,选中文件/类时精确匹配一步都扩不出去,
+  // 以子树内实际出现在边端点上的节点为起点(没有则退回选中节点本身)
+  const startNode = idx.nodeMap.get(entryId);
+  let starts = [entryId];
+  if (startNode && startNode.children.length > 0) {
+    const subtree: string[] = [];
+    const walk = (n: TreeNode) => {
+      subtree.push(n.id);
+      n.children.forEach(walk);
+    };
+    walk(startNode);
+    const touched = subtree.filter((id) => out.has(id) || inc.has(id));
+    if (touched.length) starts = touched;
+  }
+
   const dir = filters.chainDirection;
-  const visited = new Set<string>([entryId]);
-  const queue: { id: string; d: number }[] = [{ id: entryId, d: 0 }];
+  const visited = new Set<string>(starts);
+  const queue: { id: string; d: number }[] = starts.map((id) => ({ id, d: 0 }));
   const chainEdges: RawEdge[] = [];
 
   while (queue.length) {
@@ -219,6 +234,57 @@ export function buildCallChain(
     }
   }
   return { nodes, edges: [...agg.values()] };
+}
+
+// ---------- 用法清单:某节点(及其子树)被谁调用/导入 ----------
+
+export interface UsageGroup {
+  /** 被使用的目标(选中节点子树内的方法/类/模块 id) */
+  target: string;
+  /** 使用总次数(weight 之和) */
+  count: number;
+  /** 使用方明细(每条 = 一条叶子级边) */
+  refs: RawEdge[];
+}
+
+export interface UsagesResult {
+  /** call/inherit/框架边,按被调目标分组,次数降序 */
+  groups: UsageGroup[];
+  /** 被谁导入(import 边,v5 起带 symbols) */
+  imports: RawEdge[];
+  /** 引用总处数 */
+  total: number;
+}
+
+/** IDE"查找用法"式反查:收集 source 在选中子树外、target 在子树内的所有边。 */
+export function computeUsages(analysis: Analysis, idx: TreeIndex, nodeId: string): UsagesResult {
+  const root = idx.nodeMap.get(nodeId);
+  const inside = new Set<string>([nodeId]);
+  if (root) {
+    const walk = (n: TreeNode) => {
+      inside.add(n.id);
+      n.children.forEach(walk);
+    };
+    walk(root);
+  }
+  const byTarget = new Map<string, UsageGroup>();
+  const imports: RawEdge[] = [];
+  for (const e of analysis.edges) {
+    if (!inside.has(e.target) || inside.has(e.source)) continue;
+    if (e.type === "import") {
+      imports.push(e);
+      continue;
+    }
+    let g = byTarget.get(e.target);
+    if (!g) byTarget.set(e.target, (g = { target: e.target, count: 0, refs: [] }));
+    g.count += e.weight;
+    g.refs.push(e);
+  }
+  const groups = [...byTarget.values()].sort((a, b) => b.count - a.count);
+  for (const g of groups) g.refs.sort((a, b) => a.source.localeCompare(b.source));
+  imports.sort((a, b) => a.source.localeCompare(b.source));
+  const total = groups.reduce((s, g) => s + g.refs.length, 0) + imports.length;
+  return { groups, imports, total };
 }
 
 /** 路径查询结果:节点链 + 沿途的边;direction 标记实际找到的方向 */
