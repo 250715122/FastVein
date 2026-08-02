@@ -23,6 +23,7 @@ import {
   applyEdgeLod,
   applyLazyFilters,
   computeView,
+  focusKeepSet,
   encodeFilters,
   filterEdgeTypes,
   findPath,
@@ -208,16 +209,46 @@ export default function App() {
     // 懒加载:结构视图的边来自服务端聚合,应用过滤器后限定到可见节点
     if (mode === "structure") {
       const selAnc = selectedId ? (ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId) : null;
+      const focusMode = filters.focusSelected && !!selectedId && !!selAnc;
       const stats = { egoHidden: 0 };
-      let edges = applyLazyFilters(lazyEdges ?? [], filters, selAnc, idx, stats);
-      const visible = new Set(base.nodes.map((n) => n.id));
-      for (const kids of base.expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
+      let edges = applyLazyFilters(
+        lazyEdges ?? [],
+        focusMode ? { ...filters, egoOnly: true } : filters,
+        selAnc,
+        idx,
+        stats,
+      );
+      // 聚焦选中:节点过滤在边过滤之后做(边在服务端,computeView 内拿不到)
+      let nodes = base.nodes;
+      let focusHidden = 0;
+      if (focusMode && selectedId) {
+        const keep = focusKeepSet(
+          edges,
+          selectedId,
+          focusId,
+          idx,
+          new Set(base.expandedChildren.keys()),
+        );
+        const before = nodes.length;
+        nodes = nodes.filter(
+          (n) =>
+            keep.has(n.id) ||
+            (base.expandedChildren.get(n.id)?.some((k) => keep.has(k.id)) ?? false),
+        );
+        focusHidden = before - nodes.length;
+      }
+      const visible = new Set(nodes.map((n) => n.id));
+      for (const [gid, kids] of base.expandedChildren) {
+        if (visible.has(gid)) kids.forEach((k) => visible.add(k.id));
+      }
       edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
       const edgeLod = applyEdgeLod(edges, selectedId);
       return {
         ...base,
+        nodes,
         edges: edgeLod.edges,
         egoHidden: stats.egoHidden,
+        focusHidden,
         lodEdgeHidden: edgeLod.hidden,
       };
     }
@@ -344,17 +375,31 @@ export default function App() {
                 `已按权重省略 ${view.lodEdgeHidden} 条低频关系边(选中节点的边不受影响)`}
             </div>
           )}
-          {mode === "structure" && filters.egoOnly && (view.egoHidden ?? 0) > 0 && (
+          {mode === "structure" && filters.focusSelected && (view.focusHidden ?? 0) > 0 && (
             <div className="ego-hint">
-              仅相关边:已隐藏 {view.egoHidden} 条与选中节点无关的边(点击空白处取消选中也可恢复)
+              聚焦模式:已隐藏 {view.focusHidden} 个与选中节点无关的节点(点空白处取消选中也可恢复)
               <button
                 className="btn mini"
-                onClick={() => setFilters({ ...filters, egoOnly: false })}
+                onClick={() => setFilters({ ...filters, focusSelected: false })}
               >
                 显示全部
               </button>
             </div>
           )}
+          {mode === "structure" &&
+            !filters.focusSelected &&
+            filters.egoOnly &&
+            (view.egoHidden ?? 0) > 0 && (
+              <div className="ego-hint">
+                仅相关边:已隐藏 {view.egoHidden} 条与选中节点无关的边(点击空白处取消选中也可恢复)
+                <button
+                  className="btn mini"
+                  onClick={() => setFilters({ ...filters, egoOnly: false })}
+                >
+                  显示全部
+                </button>
+              </div>
+            )}
           <WalkPanel />
           <DataPanel />
           <div className="legend">

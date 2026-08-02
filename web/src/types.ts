@@ -185,6 +185,7 @@ export interface GraphFilters {
   showImport: boolean;
   showInherit: boolean;
   egoOnly: boolean; // 只显示与选中节点相关的边
+  focusSelected: boolean; // 聚焦选中:隐藏与选中节点无任何边相连的节点
   hideHeuristic: boolean; // 隐藏启发式边
   skeletonOnly: boolean; // 只看骨架:仅保留当前层核心度靠前的节点
   showFramework: boolean; // 显示框架隐形边(DI/异步任务/事件/MQ)

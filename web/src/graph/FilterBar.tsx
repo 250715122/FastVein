@@ -155,6 +155,20 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
       {mode === "structure" && (
         <label
           className="filter-item"
+          title="只显示与选中节点有调用/导入/继承/框架关系的节点,其余节点暂时隐藏(节点太密时用)"
+        >
+          <input
+            type="checkbox"
+            checked={filters.focusSelected}
+            onChange={(e) => set({ focusSelected: e.target.checked })}
+            disabled={!hasSelection}
+          />
+          聚焦选中
+        </label>
+      )}
+      {mode === "structure" && (
+        <label
+          className="filter-item"
           title="只保留当前层核心度靠前的节点(依赖枢纽/入口主线/热点),先看主干再看细节"
         >
           <input

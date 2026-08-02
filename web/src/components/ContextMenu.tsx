@@ -19,6 +19,8 @@ export default function ContextMenu() {
   const runPathTo = useAppStore((s) => s.runPathTo);
   const openExplain = useAppStore((s) => s.openExplain);
   const startWalkthrough = useAppStore((s) => s.startWalkthrough);
+  const filters = useAppStore((s) => s.filters);
+  const setFilters = useAppStore((s) => s.setFilters);
 
   useEffect(() => {
     if (!menu) return;
@@ -69,6 +71,18 @@ export default function ContextMenu() {
       {node.children.length > 0 &&
         mode === "structure" &&
         item(expandedIds.includes(node.id) ? "收起(原图)" : "原图展开", () => toggleExpand(node))}
+      {mode === "structure" &&
+        item(
+          filters.focusSelected ? "取消聚焦(显示全部节点)" : "聚焦此节点(隐藏无关)",
+          () => {
+            if (filters.focusSelected) {
+              setFilters({ ...filters, focusSelected: false });
+            } else {
+              selectNode(node);
+              setFilters({ ...filters, focusSelected: true });
+            }
+          },
+        )}
       {item("看调用链", () => chainFromNodeId(node.id))}
       {item("查看用法(被调用)", () => openUsages(node.id))}
       {item("场景走读(从此节点)", () => startWalkthrough(node.id))}

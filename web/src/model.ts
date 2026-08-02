@@ -850,6 +850,7 @@ export const DEFAULT_FILTERS: GraphFilters = {
   showImport: true,
   showInherit: true,
   egoOnly: false,
+  focusSelected: false,
   hideHeuristic: false,
   skeletonOnly: false,
   showFramework: true,
@@ -857,8 +858,8 @@ export const DEFAULT_FILTERS: GraphFilters = {
   chainDirection: "out",
 };
 
-// 过滤器 <-> URL hash 的紧凑编码:8 位开关 + 深度 + 方向,如 "11011001-2-out"
-// (兼容旧 6/7 位格式:缺省位取默认值)
+// 过滤器 <-> URL hash 的紧凑编码:9 位开关 + 深度 + 方向,如 "110110011-2-out"
+// (兼容旧 6/7/8 位格式:缺省位取默认值;focusSelected 追加在末位)
 const FILTER_BOOL_KEYS = [
   "hideNoise",
   "showCall",
@@ -868,6 +869,7 @@ const FILTER_BOOL_KEYS = [
   "hideHeuristic",
   "skeletonOnly",
   "showFramework",
+  "focusSelected",
 ] as const;
 
 /** 与默认值一致时返回 null(URL 里省略该参数) */
@@ -879,7 +881,7 @@ export function encodeFilters(f: GraphFilters): string | null {
 }
 
 export function decodeFilters(s: string): GraphFilters | null {
-  const m = /^([01]{6,8})-(\d)-(out|in|both)$/.exec(s);
+  const m = /^([01]{6,9})-(\d)-(out|in|both)$/.exec(s);
   if (!m) return null;
   const f = { ...DEFAULT_FILTERS };
   FILTER_BOOL_KEYS.forEach((k, i) => {
@@ -897,6 +899,8 @@ export interface ViewResult {
   expandedChildren: Map<string, TreeNode[]>;
   /** 「仅相关边」当前隐藏的聚合边数(提示条用) */
   egoHidden?: number;
+  /** 「聚焦选中」当前隐藏的无关节点数(提示条用) */
+  focusHidden?: number;
   /** LOD 聚合:单层节点超阈值时被折叠的节点数(提示条用) */
   lodHidden?: number;
   /** 边 LOD:超阈值时被省略的低权重聚合边数(提示条用) */
@@ -983,12 +987,19 @@ export function computeView(
   }
   const focus = idx.nodeMap.get(focusId) ?? analysis.tree;
   let nodes = visibleChildren(focus, filters);
-  if (filters.skeletonOnly && corenessScores) {
+  // 聚焦选中:隐藏与选中节点无任何边相连的节点。为不误伤邻居,
+  // 骨架/节点 LOD 延后到聚焦过滤之后(懒模式下边在服务端,节点过滤由 App 层做)
+  const focusMode = filters.focusSelected && !!selectedId;
+  if (!focusMode && filters.skeletonOnly && corenessScores) {
     nodes = applySkeleton(nodes, corenessScores, selectedId);
   }
   // LOD:单层节点超阈值时按核心度截断,其余从结构树进入(大目录不再卡渲染)
-  const lod = applyLod(nodes, corenessScores, selectedId);
-  nodes = lod.nodes;
+  let lodHidden = 0;
+  if (!focusMode) {
+    const lod = applyLod(nodes, corenessScores, selectedId);
+    nodes = lod.nodes;
+    lodHidden = lod.hidden;
+  }
   // 只对当前层内、有可见子节点的节点生效
   const expandedChildren = new Map<string, TreeNode[]>();
   const levelIds = new Set(nodes.map((n) => n.id));
@@ -1001,10 +1012,34 @@ export function computeView(
   }
   const expandedSet = new Set(expandedChildren.keys());
   const stats = { egoHidden: 0 };
-  let edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet, stats);
-  if ((filters.skeletonOnly && corenessScores) || lod.hidden > 0) {
+  const effFilters = focusMode ? { ...filters, egoOnly: true } : filters;
+  let edges = aggregateEdges(
+    analysis.edges,
+    focusId,
+    idx,
+    effFilters,
+    selectedId,
+    expandedSet,
+    stats,
+  );
+  let focusHidden = 0;
+  if (focusMode && selectedId && !analysis.lazy) {
+    const keep = focusKeepSet(edges, selectedId, focusId, idx, expandedSet);
+    const before = nodes.length;
+    nodes = nodes.filter(
+      (n) => keep.has(n.id) || (expandedChildren.get(n.id)?.some((k) => keep.has(k.id)) ?? false),
+    );
+    focusHidden = before - nodes.length;
+    // 聚焦后节点通常很少,LOD 兜底防极端稠密层
+    const lod = applyLod(nodes, corenessScores, selectedId);
+    nodes = lod.nodes;
+    lodHidden = lod.hidden;
+  }
+  if ((filters.skeletonOnly && corenessScores) || lodHidden > 0 || focusHidden > 0) {
     const visible = new Set(nodes.map((n) => n.id));
-    for (const kids of expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
+    for (const [gid, kids] of expandedChildren) {
+      if (visible.has(gid)) kids.forEach((k) => visible.add(k.id));
+    }
     edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
   }
   const edgeLod = applyEdgeLod(edges, selectedId);
@@ -1013,7 +1048,33 @@ export function computeView(
     edges: edgeLod.edges,
     expandedChildren,
     egoHidden: stats.egoHidden,
-    lodHidden: lod.hidden,
+    focusHidden,
+    lodHidden,
     lodEdgeHidden: edgeLod.hidden,
   };
+}
+
+/**
+ * 聚焦选中:根据"仅相关边"过滤后的聚合边,收集应保留的节点 id
+ * (选中节点在当前层的锚点 + 所有相关边端点)。
+ */
+export function focusKeepSet(
+  edges: AggEdge[],
+  selectedId: string,
+  focusId: string,
+  idx: TreeIndex,
+  expandedSet: Set<string> = new Set(),
+): Set<string> {
+  const selAnc = ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId;
+  const keep = new Set<string>([selAnc]);
+  // 原图展开时选中节点的锚点可能落在展开组的子节点上,两级都保留
+  if (expandedSet.has(selAnc) && selectedId !== selAnc) {
+    const deeper = ancestorUnderFocus(selectedId, selAnc, idx);
+    if (deeper) keep.add(deeper);
+  }
+  for (const e of edges) {
+    keep.add(e.source);
+    keep.add(e.target);
+  }
+  return keep;
 }
