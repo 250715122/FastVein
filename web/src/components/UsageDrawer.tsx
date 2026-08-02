@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { fetchNodeUsages } from "../api";
 import {
   computeOutgoing,
   computeUsages,
@@ -6,6 +7,8 @@ import {
   kindLabel,
   VIA_DESC,
   VIA_LABELS,
+  type OutgoingResult,
+  type UsagesResult,
 } from "../model";
 import { useAppStore } from "../store/appStore";
 import { useDrawerWidth } from "./drawerWidth";
@@ -30,14 +33,35 @@ export default function UsageDrawer() {
   const setPathFrom = useAppStore((s) => s.setPathFrom);
   const { width, onResizeStart } = useDrawerWidth();
 
-  const usages = useMemo(
-    () => (nodeId && analysis && idx ? computeUsages(analysis, idx, nodeId) : null),
-    [nodeId, analysis, idx],
+  // 懒加载模式:用法/出向依赖由服务端在 SQLite 上反查(全量边不在浏览器)
+  const lazy = analysis?.lazy === true;
+  // 结果带节点 key 缓存,渲染时按 key 匹配,避免在 effect 里同步清 state
+  const [remoteState, setRemoteState] = useState<{
+    key: string;
+    data: { usages: UsagesResult; outgoing: OutgoingResult } | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!lazy || !nodeId) return;
+    let alive = true;
+    fetchNodeUsages(nodeId)
+      .then((r) => alive && setRemoteState({ key: nodeId, data: r }))
+      .catch(() => alive && setRemoteState({ key: nodeId, data: null }));
+    return () => {
+      alive = false;
+    };
+  }, [lazy, nodeId]);
+  const remote = lazy && nodeId && remoteState?.key === nodeId ? remoteState.data : null;
+
+  const localUsages = useMemo(
+    () => (!lazy && nodeId && analysis && idx ? computeUsages(analysis, idx, nodeId) : null),
+    [lazy, nodeId, analysis, idx],
   );
-  const outgoing = useMemo(
-    () => (nodeId && analysis && idx ? computeOutgoing(analysis, idx, nodeId) : null),
-    [nodeId, analysis, idx],
+  const localOutgoing = useMemo(
+    () => (!lazy && nodeId && analysis && idx ? computeOutgoing(analysis, idx, nodeId) : null),
+    [lazy, nodeId, analysis, idx],
   );
+  const usages = lazy ? (remote?.usages ?? null) : localUsages;
+  const outgoing = lazy ? (remote?.outgoing ?? null) : localOutgoing;
   // 子树内的所有静态入口:文件/目录节点也能识别"这是入口文件",不再误报死代码
   const subtreeEntries = useMemo(() => {
     if (!nodeId || !analysis || !idx) return [];
@@ -53,7 +77,24 @@ export default function UsageDrawer() {
     return (analysis.entrypoints ?? []).filter((e) => inside.has(e.node));
   }, [nodeId, analysis, idx]);
 
-  if (!nodeId || !idx || !usages || !outgoing || !analysis) return null;
+  if (!nodeId || !idx || !analysis) return null;
+  if (lazy && (!usages || !outgoing)) {
+    return (
+      <aside className="ai-drawer edge-drawer usage-drawer" style={{ width }}>
+        <div className="drawer-resizer" onPointerDown={onResizeStart} />
+        <div className="ai-head">
+          <span className="ai-title">节点详情</span>
+          <button className="btn" onClick={close}>
+            关闭
+          </button>
+        </div>
+        <div className="ai-body">
+          <p className="drawer-empty">正在查询用法…</p>
+        </div>
+      </aside>
+    );
+  }
+  if (!usages || !outgoing) return null;
   const node = idx.nodeMap.get(nodeId);
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
   // 父路径:方法/类 = 文件路径 + 外层类限定;模块(文件)= 所在目录
@@ -87,7 +128,11 @@ export default function UsageDrawer() {
   const entry = analysis.entrypoints?.find((e) => e.node === nodeId);
   // 入口的简短标签:HTTP 显示方法+路由,main 显示触发说明
   const entryLabel = (e: (typeof subtreeEntries)[number]) =>
-    e.kind === "http" ? `${e.method || "HTTP"} ${e.path}` : e.path || "main";
+    e.kind === "http"
+      ? `${e.method || "HTTP"} ${e.path}`
+      : e.kind === "rpc"
+        ? `RPC ${e.path}`
+        : e.path || "main";
   const score = coreness?.scores[nodeId];
   const comp = coreness?.components[nodeId];
   const docLines = node?.docstring ? node.docstring.split("\n").slice(0, 3).join("\n") : "";
@@ -114,7 +159,11 @@ export default function UsageDrawer() {
               <span className="detail-kind">{kindLabel(node.kind)}</span>
               {entry ? (
                 <span className="entry-badge" title={`静态入口:${entry.path}`}>
-                  {entry.kind === "http" ? `${entry.method || "HTTP"} 入口` : "main 入口"}
+                  {entry.kind === "http"
+                    ? `${entry.method || "HTTP"} 入口`
+                    : entry.kind === "rpc"
+                      ? "RPC 入口"
+                      : "main 入口"}
                 </span>
               ) : (
                 subtreeEntries.length > 0 && (
@@ -233,7 +282,7 @@ export default function UsageDrawer() {
                 {subtreeEntries.map((e, i) => (
                   <li key={i}>
                     <span className={`entry-tag kind-${e.kind}`}>
-                      {e.kind === "http" ? e.method || "HTTP" : "MAIN"}
+                      {e.kind === "http" ? e.method || "HTTP" : e.kind === "rpc" ? "RPC" : "MAIN"}
                     </span>
                     <span className="entry-path">{e.kind === "http" ? e.path : entryLabel(e)}</span>
                     {e.node !== nodeId && (

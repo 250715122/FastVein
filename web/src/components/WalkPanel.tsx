@@ -97,7 +97,10 @@ export default function WalkPanel() {
           关闭
         </button>
       </div>
-      {walk.steps.length === 0 && (
+      {analysis?.lazy && (
+        <p className="walk-empty">大项目模式:场景走读暂不可用,请用「调用链」视图逐层追踪。</p>
+      )}
+      {!analysis?.lazy && walk.steps.length === 0 && (
         <p className="walk-empty">该入口没有向下的调用边(可能是纯数据/配置节点)。</p>
       )}
       <ol className="walk-steps">

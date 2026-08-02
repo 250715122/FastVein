@@ -64,9 +64,21 @@ export interface ModuleNote {
   source: "ai" | "user";
 }
 
+/** 大项目懒加载模式:服务端返回的聚合边(叶明细点边时另拉) */
+export interface LazyAggEdge {
+  source: string;
+  target: string;
+  type: RawEdge["type"];
+  weight: number;
+  /** 构成该聚合边的叶边条数 */
+  count: number;
+  via?: string | null;
+  confidence?: RawEdge["confidence"] | null;
+}
+
 /** 静态识别的框架入口 */
 export interface Entrypoint {
-  kind: "http" | "main";
+  kind: "http" | "main" | "rpc";
   method: string;
   path: string;
   node: string;
@@ -130,6 +142,10 @@ export interface Analysis {
   file_hashes?: Record<string, string>;
   entrypoints?: Entrypoint[];
   ai?: AiState;
+  /** 大项目懒加载模式:edges 为空,边数据改走 /api/graph/* 按需查询 */
+  lazy?: boolean;
+  /** 懒加载模式下服务端持有的全量边数 */
+  lazy_edge_count?: number;
 }
 
 export interface FileContent {

@@ -18,12 +18,18 @@ export default function EntryDrawer() {
   const chainFromNodeId = useAppStore((s) => s.chainFromNodeId);
   const startWalkthrough = useAppStore((s) => s.startWalkthrough);
   const [scriptsOpen, setScriptsOpen] = useState(false);
+  // 大项目入口可达数千条(如 thrift RPC),分页渲染避免卡顿
+  const [limit, setLimit] = useState(150);
 
   if (!open || !analysis) return null;
   const statics = analysis.entrypoints ?? [];
   const aiEntries = analysis.ai?.entries ?? [];
-  const mainEntries = statics.filter((e) => e.kind !== "http" && isScriptEntry(e.node));
-  const primary = statics.filter((e) => e.kind === "http" || !isScriptEntry(e.node));
+  const mainEntries = statics.filter(
+    (e) => e.kind !== "http" && e.kind !== "rpc" && isScriptEntry(e.node),
+  );
+  const primary = statics.filter(
+    (e) => e.kind === "http" || e.kind === "rpc" || !isScriptEntry(e.node),
+  );
 
   return (
     <aside className="ai-drawer entry-drawer">
@@ -41,10 +47,10 @@ export default function EntryDrawer() {
           </p>
         )}
         <ul className="entry-list">
-          {primary.map((e, i) => (
+          {primary.slice(0, limit).map((e, i) => (
             <li key={i} onClick={() => gotoNodeId(e.node)} title={e.node}>
               <span className={`entry-tag kind-${e.kind}`}>
-                {e.kind === "http" ? e.method || "HTTP" : "MAIN"}
+                {e.kind === "http" ? e.method || "HTTP" : e.kind === "rpc" ? "RPC" : "MAIN"}
               </span>
               <span className="entry-path">{e.path}</span>
               <span className="entry-node">{e.node}</span>
@@ -71,6 +77,11 @@ export default function EntryDrawer() {
             </li>
           ))}
         </ul>
+        {primary.length > limit && (
+          <button className="entry-group-toggle" onClick={() => setLimit((l) => l + 300)}>
+            显示更多(还有 {primary.length - limit} 条)
+          </button>
+        )}
         {mainEntries.length > 0 && (
           <>
             <button

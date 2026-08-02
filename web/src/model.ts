@@ -1,4 +1,12 @@
-import type { Analysis, GraphFilters, PositionEntry, RawEdge, TreeNode, ViewMode } from "./types";
+import type {
+  Analysis,
+  GraphFilters,
+  LazyAggEdge,
+  PositionEntry,
+  RawEdge,
+  TreeNode,
+  ViewMode,
+} from "./types";
 
 export interface TreeIndex {
   nodeMap: Map<string, TreeNode>;
@@ -149,6 +157,77 @@ export function aggregateEdges(
     }
   }
   if (stats) stats.egoHidden = egoHiddenKeys.size;
+  return [...agg.values()];
+}
+
+// ---------- 大项目懒加载模式:服务端聚合边的本地适配 ----------
+
+/** 服务端聚合边 -> AggEdge(叶明细为空,点边时按需拉取) */
+export function lazyToAggEdges(list: LazyAggEdge[]): AggEdge[] {
+  return list.map((e) => ({
+    source: e.source,
+    target: e.target,
+    type: e.type,
+    weight: e.weight,
+    confidence: e.confidence ?? undefined,
+    via: e.via ?? undefined,
+    leaves: [],
+  }));
+}
+
+/** 懒加载模式下在聚合边上应用过滤器(全量模式在叶边上做,语义一致)。 */
+export function applyLazyFilters(
+  edges: AggEdge[],
+  filters: GraphFilters,
+  selAnc: string | null,
+  idx: TreeIndex,
+  stats?: { egoHidden: number },
+): AggEdge[] {
+  let hidden = 0;
+  const out = edges.filter((e) => {
+    if (e.type === "call" && !filters.showCall) return false;
+    if (e.type === "import" && !filters.showImport) return false;
+    if (e.type === "inherit" && !filters.showInherit) return false;
+    if (filters.hideHeuristic && e.confidence === "heuristic" && !e.via) return false;
+    if (!filters.showFramework && e.via) return false;
+    if (filters.hideNoise) {
+      const sn = idx.nodeMap.get(e.source);
+      const tn = idx.nodeMap.get(e.target);
+      if ((sn && isNoiseNode(sn)) || (tn && isNoiseNode(tn))) return false;
+    }
+    if (filters.egoOnly && selAnc && e.source !== selAnc && e.target !== selAnc) {
+      hidden += 1;
+      return false;
+    }
+    return true;
+  });
+  if (stats) stats.egoHidden = hidden;
+  return out;
+}
+
+/** 叶级边直接聚合(懒加载调用链视图:服务端 BFS 返回叶边,前端聚合渲染)。 */
+export function aggregateLeafEdges(edges: RawEdge[]): AggEdge[] {
+  const agg = new Map<string, AggEdge>();
+  for (const e of edges) {
+    const key = `${e.source}|${e.target}|${e.type}`;
+    const cur = agg.get(key);
+    if (cur) {
+      cur.weight += e.weight;
+      if (e.confidence === "certain") cur.confidence = "certain";
+      if (cur.via !== (e.via ?? undefined)) cur.via = undefined;
+      cur.leaves.push(e);
+    } else {
+      agg.set(key, {
+        source: e.source,
+        target: e.target,
+        type: e.type,
+        weight: e.weight,
+        confidence: e.confidence,
+        via: e.via ?? undefined,
+        leaves: [e],
+      });
+    }
+  }
   return [...agg.values()];
 }
 
@@ -818,6 +897,49 @@ export interface ViewResult {
   expandedChildren: Map<string, TreeNode[]>;
   /** 「仅相关边」当前隐藏的聚合边数(提示条用) */
   egoHidden?: number;
+  /** LOD 聚合:单层节点超阈值时被折叠的节点数(提示条用) */
+  lodHidden?: number;
+  /** 边 LOD:超阈值时被省略的低权重聚合边数(提示条用) */
+  lodEdgeHidden?: number;
+}
+
+/** 单层最多渲染的节点数(超出按核心度截断,其余走结构树) */
+export const LOD_MAX_NODES = 80;
+/** 单层最多渲染的聚合边数(超出按权重截断) */
+export const LOD_MAX_EDGES = 400;
+
+/** 边 LOD:超阈值时保留权重 top-K(与选中节点相连的边始终保留)。 */
+export function applyEdgeLod(
+  edges: AggEdge[],
+  selectedId: string | null,
+): { edges: AggEdge[]; hidden: number } {
+  if (edges.length <= LOD_MAX_EDGES) return { edges, hidden: 0 };
+  const ranked = [...edges].sort((a, b) => b.weight - a.weight);
+  const kept = ranked.slice(0, LOD_MAX_EDGES);
+  if (selectedId) {
+    for (const e of ranked.slice(LOD_MAX_EDGES)) {
+      if (e.source === selectedId || e.target === selectedId) kept.push(e);
+    }
+  }
+  return { edges: kept, hidden: edges.length - kept.length };
+}
+
+/**
+ * 图 LOD:单层节点超过阈值时只保留核心度 top-N(无核心度按子节点数),
+ * 选中节点始终保留。返回保留节点与被折叠数。
+ */
+export function applyLod(
+  nodes: TreeNode[],
+  scores: Record<string, number> | null,
+  selectedId: string | null,
+): { nodes: TreeNode[]; hidden: number } {
+  if (nodes.length <= LOD_MAX_NODES) return { nodes, hidden: 0 };
+  const rank = (n: TreeNode) => scores?.[n.id] ?? n.children.length / 1e6;
+  const ranked = [...nodes].sort((a, b) => rank(b) - rank(a));
+  const kept = new Set(ranked.slice(0, LOD_MAX_NODES).map((n) => n.id));
+  if (selectedId) kept.add(selectedId);
+  const visible = nodes.filter((n) => kept.has(n.id));
+  return { nodes: visible, hidden: nodes.length - visible.length };
 }
 
 /** 只看骨架:保留当前层核心度 top 20% 的节点(至少 5 个,选中节点始终保留) */
@@ -864,6 +986,9 @@ export function computeView(
   if (filters.skeletonOnly && corenessScores) {
     nodes = applySkeleton(nodes, corenessScores, selectedId);
   }
+  // LOD:单层节点超阈值时按核心度截断,其余从结构树进入(大目录不再卡渲染)
+  const lod = applyLod(nodes, corenessScores, selectedId);
+  nodes = lod.nodes;
   // 只对当前层内、有可见子节点的节点生效
   const expandedChildren = new Map<string, TreeNode[]>();
   const levelIds = new Set(nodes.map((n) => n.id));
@@ -877,10 +1002,18 @@ export function computeView(
   const expandedSet = new Set(expandedChildren.keys());
   const stats = { egoHidden: 0 };
   let edges = aggregateEdges(analysis.edges, focusId, idx, filters, selectedId, expandedSet, stats);
-  if (filters.skeletonOnly && corenessScores) {
+  if ((filters.skeletonOnly && corenessScores) || lod.hidden > 0) {
     const visible = new Set(nodes.map((n) => n.id));
     for (const kids of expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
     edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
   }
-  return { nodes, edges, expandedChildren, egoHidden: stats.egoHidden };
+  const edgeLod = applyEdgeLod(edges, selectedId);
+  return {
+    nodes,
+    edges: edgeLod.edges,
+    expandedChildren,
+    egoHidden: stats.egoHidden,
+    lodHidden: lod.hidden,
+    lodEdgeHidden: edgeLod.hidden,
+  };
 }

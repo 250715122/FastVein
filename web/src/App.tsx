@@ -16,9 +16,20 @@ import WalkPanel from "./components/WalkPanel";
 import DataPanel from "./components/DataPanel";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
-import { computeView, encodeFilters, findPath } from "./model";
+import { fetchEgo, fetchGraphPath } from "./api";
+import {
+  aggregateLeafEdges,
+  ancestorUnderFocus,
+  applyEdgeLod,
+  applyLazyFilters,
+  computeView,
+  encodeFilters,
+  filterEdgeTypes,
+  findPath,
+  type PathResult,
+} from "./model";
 import { useAppStore } from "./store/appStore";
-import type { TreeNode } from "./types";
+import type { RawEdge, TreeNode } from "./types";
 
 export default function App() {
   const analysis = useAppStore((s) => s.analysis);
@@ -103,6 +114,76 @@ export default function App() {
     };
   }, []);
 
+  const lazy = analysis?.lazy === true;
+  const lazyEdges = useAppStore((s) => s.lazyEdges);
+  const refreshLazyEdges = useAppStore((s) => s.refreshLazyEdges);
+
+  // 懒加载模式:焦点/展开变化时向服务端拉当前层聚合边
+  useEffect(() => {
+    if (lazy && (mode === "structure" || mode === "data")) void refreshLazyEdges();
+  }, [lazy, mode, focusId, expandedIds, refreshLazyEdges]);
+
+  // 懒加载模式:调用链走服务端 ego BFS(叶级边回来后本地聚合)。
+  // 结果带请求 key 缓存,渲染时按 key 匹配,避免在 effect 里同步清 state
+  const egoKey =
+    lazy && mode === "callchain" && selectedId
+      ? `${selectedId}|${filters.callDepth}|${filters.chainDirection}`
+      : null;
+  const [egoState, setEgoState] = useState<{
+    key: string;
+    data: { nodes: string[]; edges: RawEdge[] };
+  } | null>(null);
+  useEffect(() => {
+    if (!egoKey || !selectedId) return;
+    let alive = true;
+    fetchEgo(selectedId, filters.callDepth, filters.chainDirection)
+      .then((r) => alive && setEgoState({ key: egoKey, data: r }))
+      .catch(() => alive && setEgoState({ key: egoKey, data: { nodes: [], edges: [] } }));
+    return () => {
+      alive = false;
+    };
+  }, [egoKey, selectedId, filters.callDepth, filters.chainDirection]);
+  const egoData = egoKey && egoState?.key === egoKey ? egoState.data : null;
+
+  // 懒加载模式:路径查询走服务端 BFS
+  const pathKey = lazy && mode === "path" && pathFrom && pathTo ? `${pathFrom}|${pathTo}` : null;
+  const [pathState, setPathState] = useState<{ key: string; data: PathResult | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!pathKey || !pathFrom || !pathTo || !idx) return;
+    let alive = true;
+    fetchGraphPath(pathFrom, pathTo)
+      .then((r) => {
+        if (!alive) return;
+        if (r.edges === null) {
+          setPathState({ key: pathKey, data: null });
+          return;
+        }
+        const nodeIds = new Set<string>();
+        for (const e of r.edges) {
+          nodeIds.add(e.source);
+          nodeIds.add(e.target);
+        }
+        if (nodeIds.size === 0) nodeIds.add(r.direction === "forward" ? pathFrom : pathTo);
+        setPathState({
+          key: pathKey,
+          data: {
+            nodes: [...nodeIds]
+              .map((id) => idx.nodeMap.get(id))
+              .filter((n): n is TreeNode => !!n),
+            edges: aggregateLeafEdges(r.edges),
+            direction: r.direction,
+          },
+        });
+      })
+      .catch(() => alive && setPathState({ key: pathKey, data: null }));
+    return () => {
+      alive = false;
+    };
+  }, [pathKey, pathFrom, pathTo, idx]);
+  const lazyPath = pathKey && pathState?.key === pathKey ? pathState.data : null;
+
   const view = useMemo(() => {
     if (!analysis || !idx)
       return {
@@ -110,8 +191,10 @@ export default function App() {
         edges: [],
         expandedChildren: new Map<string, TreeNode[]>(),
         egoHidden: 0,
+        lodHidden: 0,
+        lodEdgeHidden: 0,
       };
-    return computeView(
+    const base = computeView(
       analysis,
       idx,
       focusId,
@@ -121,13 +204,63 @@ export default function App() {
       expandedIds,
       coreness?.scores ?? null,
     );
-  }, [analysis, idx, focusId, selectedId, mode, filters, expandedIds, coreness]);
+    if (!lazy) return base;
+    // 懒加载:结构视图的边来自服务端聚合,应用过滤器后限定到可见节点
+    if (mode === "structure") {
+      const selAnc = selectedId ? (ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId) : null;
+      const stats = { egoHidden: 0 };
+      let edges = applyLazyFilters(lazyEdges ?? [], filters, selAnc, idx, stats);
+      const visible = new Set(base.nodes.map((n) => n.id));
+      for (const kids of base.expandedChildren.values()) kids.forEach((k) => visible.add(k.id));
+      edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
+      const edgeLod = applyEdgeLod(edges, selectedId);
+      return {
+        ...base,
+        edges: edgeLod.edges,
+        egoHidden: stats.egoHidden,
+        lodEdgeHidden: edgeLod.hidden,
+      };
+    }
+    if (mode === "callchain" && egoData) {
+      const filtered = filterEdgeTypes(egoData.edges, {
+        ...filters,
+        showCall: true,
+        showImport: false,
+        showInherit: false,
+      });
+      const visited = new Set(egoData.nodes);
+      const nodes = egoData.nodes
+        .map((id) => idx.nodeMap.get(id))
+        .filter((n): n is TreeNode => !!n);
+      return {
+        ...base,
+        nodes,
+        edges: aggregateLeafEdges(
+          filtered.filter((e) => visited.has(e.source) && visited.has(e.target)),
+        ),
+      };
+    }
+    return base;
+  }, [
+    analysis,
+    idx,
+    focusId,
+    selectedId,
+    mode,
+    filters,
+    expandedIds,
+    coreness,
+    lazy,
+    lazyEdges,
+    egoData,
+  ]);
 
   // 路径查询结果:path 模式下作为图内容渲染,同时供 PathBar 展示结论
-  const pathResult = useMemo(() => {
-    if (mode !== "path" || !analysis || !idx || !pathFrom || !pathTo) return null;
+  const localPathResult = useMemo(() => {
+    if (lazy || mode !== "path" || !analysis || !idx || !pathFrom || !pathTo) return null;
     return findPath(analysis, idx, pathFrom, pathTo);
-  }, [mode, analysis, idx, pathFrom, pathTo]);
+  }, [lazy, mode, analysis, idx, pathFrom, pathTo]);
+  const pathResult = lazy ? lazyPath : localPathResult;
 
   const graphNodes = mode === "path" ? (pathResult?.nodes ?? []) : view.nodes;
   const graphEdges = mode === "path" ? (pathResult?.edges ?? []) : view.edges;
@@ -201,6 +334,15 @@ export default function App() {
               }}
               onPaneClick={clearSelection}
             />
+          )}
+          {mode === "structure" && ((view.lodHidden ?? 0) > 0 || (view.lodEdgeHidden ?? 0) > 0) && (
+            <div className="ego-hint">
+              {(view.lodHidden ?? 0) > 0 &&
+                `本层节点较多:按核心度只显示前 ${view.nodes.length} 项,其余 ${view.lodHidden} 项请从左侧结构树或搜索进入`}
+              {(view.lodHidden ?? 0) > 0 && (view.lodEdgeHidden ?? 0) > 0 && ";"}
+              {(view.lodEdgeHidden ?? 0) > 0 &&
+                `已按权重省略 ${view.lodEdgeHidden} 条低频关系边(选中节点的边不受影响)`}
+            </div>
           )}
           {mode === "structure" && filters.egoOnly && (view.egoHidden ?? 0) > 0 && (
             <div className="ego-hint">

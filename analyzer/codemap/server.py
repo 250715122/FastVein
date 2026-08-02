@@ -7,13 +7,16 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import store
-from .routers import ai, analyze, files, health, projects
+from .routers import ai, analyze, files, graph, health, projects
 from .runtime import FROZEN, bundle_dir
 
 app = FastAPI(title="codemap")
+# 大项目的树/位置索引响应可达数十 MB,gzip 后约 1/8
+app.add_middleware(GZipMiddleware, minimum_size=8192)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -28,6 +31,7 @@ app.include_router(projects.router)
 app.include_router(files.router)
 app.include_router(ai.router)
 app.include_router(health.router)
+app.include_router(graph.router)
 
 # 前端构建产物托管(打包模式必有;开发模式下若 web/dist 存在也可直接用后端访问)
 _web_dist = bundle_dir() / "web-dist" if FROZEN else bundle_dir().parent / "web" / "dist"

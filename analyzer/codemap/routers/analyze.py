@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from .. import store
-from ..services import analysis_service, tasks
+from ..services import analysis_service, graph_service, tasks
 from ..services.analysis_service import AnalysisError
 from ..services.state import load_current, lock
 
@@ -104,6 +104,16 @@ def get_analysis():
     data = load_current()
     if data is None:
         raise HTTPException(404, "尚未分析任何项目,请先调用 /api/analyze")
+    if graph_service.is_lazy(data):
+        # 大项目懒加载:树/位置索引照常下发(搜索、结构树本地可用),
+        # 全量边不下发,前端改走 /api/graph/* 子图查询
+        slim = {
+            k: v for k, v in data.items() if k not in ("edges", "file_hashes", "method_sig_map")
+        }
+        slim["edges"] = []
+        slim["lazy"] = True
+        slim["lazy_edge_count"] = len(data.get("edges") or [])
+        return slim
     return data
 
 

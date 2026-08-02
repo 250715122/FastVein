@@ -29,6 +29,11 @@ export default function DataPanel() {
           关闭
         </button>
       </div>
+      {analysis?.lazy && (
+        <p className="walk-empty">
+          大项目模式:数据对象的使用度与星形关系图暂不可用,仅列出数据对象清单。
+        </p>
+      )}
       {items.length === 0 && (
         <p className="walk-empty">
           未识别到数据对象(dataclass / pydantic / @Entity / record / 导出 interface

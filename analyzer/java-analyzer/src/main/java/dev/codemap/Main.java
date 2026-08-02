@@ -36,6 +36,8 @@ import java.nio.file.*;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * codemap 的 Java 静态分析器。
@@ -106,33 +108,62 @@ public class Main {
     final Set<String> functionNodeIds = new HashSet<>();  // 类引用逃逸只在方法体内检测
     /** 增量模式下需要重新符号解析的文件;null 表示全量 */
     Set<String> dirtyFiles = null;
+    /** 分片模式(--only-file):只分析清单内文件;null 表示全量 */
+    Set<String> shardFiles = null;
     int nodeCount = 0;
+    /** 单文件符号求解预算(纳秒),超时后该文件剩余 resolve 降级跳过 */
+    final long fileBudgetNs = Long.parseLong(
+            System.getenv().getOrDefault("CODEMAP_FILE_BUDGET_MS", "10000")) * 1_000_000L;
+    long currentFileDeadline = Long.MAX_VALUE;
+    int budgetSkippedFiles = 0;
 
     public static void main(String[] args) throws IOException {
         List<String> positional = new ArrayList<>();
         String oldJson = null;
+        String onlyFile = null;
         for (int i = 0; i < args.length; i++) {
             if ("--incremental".equals(args[i]) && i + 1 < args.length) {
                 oldJson = args[++i];
+            } else if ("--only-file".equals(args[i]) && i + 1 < args.length) {
+                onlyFile = args[++i];
             } else {
                 positional.add(args[i]);
             }
         }
         if (positional.size() < 2) {
-            System.err.println("用法: java -jar java-analyzer.jar <项目根目录> <输出json> [classpath] [--incremental <旧analysis.json>]");
+            System.err.println("用法: java -jar java-analyzer.jar <项目根目录> <输出json> [classpath] [--incremental <旧analysis.json>] [--only-file <相对路径清单文件>]");
             System.err.println("  classpath: 可选,用系统路径分隔符分隔的 jar 列表");
+            System.err.println("  --only-file: 大项目分片模式,只分析清单内文件(每行一个 / 相对路径)");
             System.exit(1);
         }
         String classpath = positional.size() >= 3 ? positional.get(2) : "";
-        new Main().run(Paths.get(positional.get(0)).toAbsolutePath().normalize(),
+        Main m = new Main();
+        if (onlyFile != null) {
+            m.shardFiles = new HashSet<>();
+            for (String line : Files.readAllLines(Paths.get(onlyFile), StandardCharsets.UTF_8)) {
+                if (!line.isBlank()) m.shardFiles.add(line.trim().replace('\\', '/'));
+            }
+        }
+        m.run(Paths.get(positional.get(0)).toAbsolutePath().normalize(),
                 Paths.get(positional.get(1)), classpath, oldJson);
     }
 
     void run(Path projectRoot, Path output, String classpath, String oldJsonPath) throws IOException {
         this.root = projectRoot;
 
-        List<Path> javaFiles = new ArrayList<>();
-        collectJavaFiles(root, javaFiles);
+        List<Path> allFiles = new ArrayList<>();
+        collectJavaFiles(root, allFiles);
+
+        // 分片模式:只 parse/分析清单内文件;分片外文件做零解析的轻量类型登记,
+        // 让 import 边与"跨分片调用降级类级边"仍能命中(见 registerLightweight)
+        List<Path> javaFiles = allFiles;
+        if (shardFiles != null) {
+            javaFiles = new ArrayList<>();
+            for (Path f : allFiles) {
+                if (shardFiles.contains(rel(f))) javaFiles.add(f);
+                else registerLightweight(f);
+            }
+        }
 
         // 增量模式:读取旧结果,算出 变更+新增+受影响(直接依赖方) 的脏文件集
         JsonObject old = null;
@@ -167,40 +198,65 @@ public class Main {
             old = null; // 旧格式缺 method_sig_map,无法增量
         }
 
-        // 第一遍:普通解析,拿包名推断源码根(处理 src/main/java 等布局)
-        JavaParser plain = new JavaParser(new ParserConfiguration()
-                .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE)
-                .setCharacterEncoding(StandardCharsets.UTF_8));
-        Set<Path> sourceRoots = new LinkedHashSet<>();
-        int parsed = 0;
-        for (Path f : javaFiles) {
-            if (parsed++ % 50 == 0) {
-                System.out.println("PROGRESS " + (int) (40.0 * parsed / Math.max(javaFiles.size(), 1))
-                        + " 解析文件 " + parsed + "/" + javaFiles.size());
+        // 第一遍:普通解析,拿包名推断源码根(处理 src/main/java 等布局)。
+        // 文件级并行:JavaParser 实例线程私有,结果收 ConcurrentHashMap 再按序放回
+        Set<Path> sourceRoots = ConcurrentHashMap.newKeySet();
+        Map<String, CompilationUnit> parsedMap = new ConcurrentHashMap<>();
+        AtomicInteger parsedCount = new AtomicInteger();
+        int totalToParse = javaFiles.size();
+        ThreadLocal<JavaParser> parserTl = ThreadLocal.withInitial(() ->
+                new JavaParser(new ParserConfiguration()
+                        .setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE)
+                        .setCharacterEncoding(StandardCharsets.UTF_8)));
+        javaFiles.parallelStream().forEach(f -> {
+            int n = parsedCount.incrementAndGet();
+            if (n % 200 == 0) {
+                System.out.println("PROGRESS " + (int) (40.0 * n / Math.max(totalToParse, 1))
+                        + " 解析文件 " + n + "/" + totalToParse);
             }
-            plain.parse(f).getResult().ifPresent(cu -> {
-                units.put(rel(f), cu);
-                String pkg = cu.getPackageDeclaration()
-                        .map(p -> p.getNameAsString()).orElse("");
-                Path dir = f.getParent();
-                if (!pkg.isEmpty()) {
-                    String[] parts = pkg.split("\\.");
-                    Path d = dir;
-                    for (int i = parts.length - 1; i >= 0 && d != null; i--) {
-                        if (!d.getFileName().toString().equals(parts[i])) { d = null; break; }
-                        d = d.getParent();
+            try {
+                parserTl.get().parse(f).getResult().ifPresent(cu -> {
+                    parsedMap.put(rel(f), cu);
+                    String pkg = cu.getPackageDeclaration()
+                            .map(p -> p.getNameAsString()).orElse("");
+                    Path dir = f.getParent();
+                    if (!pkg.isEmpty()) {
+                        String[] parts = pkg.split("\\.");
+                        Path d = dir;
+                        for (int i = parts.length - 1; i >= 0 && d != null; i--) {
+                            if (!d.getFileName().toString().equals(parts[i])) { d = null; break; }
+                            d = d.getParent();
+                        }
+                        if (d != null) sourceRoots.add(d);
+                    } else {
+                        sourceRoots.add(dir);
                     }
-                    if (d != null) sourceRoots.add(d);
-                } else {
-                    sourceRoots.add(dir);
-                }
-            });
+                });
+            } catch (IOException ignored) { /* 读不了的文件跳过 */ }
+        });
+        for (Path f : javaFiles) {
+            CompilationUnit cu = parsedMap.get(rel(f));
+            if (cu != null) units.put(rel(f), cu);
         }
 
-        // 符号解析器:JDK 反射 + 源码根 + 可选 jar classpath
+        // 分片模式:分片外文件不 parse,按标准 Maven 布局从路径补源码根,跨分片类型仍可求解
+        if (shardFiles != null) {
+            for (Path f : allFiles) {
+                Path sr = standardSourceRoot(f);
+                if (sr != null) sourceRoots.add(sr);
+            }
+        }
+
+        // 符号解析器:JDK 反射 + 源码根 + 生成源(target/generated-sources,只作求解依据
+        // 不入图,thrift/protobuf/ANTLR 生成类可解析)+ 可选 jar classpath
         System.out.println("PROGRESS 42 构建符号解析器…");
         CombinedTypeSolver solver = new CombinedTypeSolver(new ReflectionTypeSolver(false));
         for (Path sr : sourceRoots) solver.add(new JavaParserTypeSolver(sr));
+        for (Path gen : collectGeneratedSourceRoots(root)) {
+            try {
+                solver.add(new JavaParserTypeSolver(gen));
+            } catch (Exception ignored) { }
+        }
         int jarCount = 0;
         if (classpath != null && !classpath.isBlank()) {
             for (String jar : splitClasspath(classpath)) {
@@ -274,6 +330,7 @@ public class Main {
         stats.put("files", units.size());
         stats.put("nodes", nodeCount);
         stats.put("edges", edges.size());
+        if (budgetSkippedFiles > 0) stats.put("budget_skipped_files", budgetSkippedFiles);
         project.put("stats", stats);
         result.put("project", project);
         result.put("tree", tree);
@@ -297,6 +354,8 @@ public class Main {
                 + " 个节点, " + edges.size() + " 条边, " + entrypoints.size() + " 个入口"
                 + (jarCount > 0 ? (", classpath jars=" + jarCount) : "")
                 + (dirtyFiles != null ? (", 增量重解析 " + dirtyFiles.size() + "/" + units.size() + " 文件") : "")
+                + (shardFiles != null ? (", 分片模式 " + units.size() + "/" + shardFiles.size() + " 文件") : "")
+                + (budgetSkippedFiles > 0 ? (", " + budgetSkippedFiles + " 个文件超单文件预算已降级") : "")
                 + " -> " + output);
     }
 
@@ -358,6 +417,83 @@ public class Main {
         return root.relativize(f).toString().replace('\\', '/');
     }
 
+    // ---------- 分片模式辅助 ----------
+
+    static final String[] SRC_MARKERS = {"src/main/java/", "src/test/java/", "src/gen/java/", "src/java/"};
+
+    /** 标准 Maven/Gradle 布局下,返回文件所属源码根(绝对路径);非标准布局返回 null。 */
+    Path standardSourceRoot(Path f) {
+        String rel = rel(f);
+        for (String marker : SRC_MARKERS) {
+            int i = rel.indexOf(marker);
+            if (i == 0 || (i > 0 && rel.charAt(i - 1) == '/')) {
+                return root.resolve(rel.substring(0, i + marker.length() - 1));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 分片外文件的零解析登记:按标准布局从路径推出顶层类 FQN,填充
+     * typeToClassId/typeToModule/simpleToClassId。类节点 id 与目标分片
+     * buildTree 生成的顶层类 id(relPath::Simple)一致,合并后即可对上。
+     * 跨分片方法级调用查不到签名时降级为指向该类的类级边(见 resolveInheritsAndCalls)。
+     */
+    void registerLightweight(Path f) {
+        String rel = rel(f);
+        for (String marker : SRC_MARKERS) {
+            int i = rel.indexOf(marker);
+            if (i != 0 && (i <= 0 || rel.charAt(i - 1) != '/')) continue;
+            String pkgPath = rel.substring(i + marker.length());
+            if (!pkgPath.endsWith(".java")) return;
+            String fqn = pkgPath.substring(0, pkgPath.length() - 5).replace('/', '.');
+            String simple = fqn.contains(".") ? fqn.substring(fqn.lastIndexOf('.') + 1) : fqn;
+            String classId = rel + "::" + simple;
+            typeToClassId.putIfAbsent(fqn, classId);
+            typeToClassId.putIfAbsent(fqn.replace('.', '$'), classId);
+            typeToModule.putIfAbsent(fqn, rel);
+            simpleToClassId.putIfAbsent(simple, classId);
+            return;
+        }
+    }
+
+    /** 收集 target/generated-sources、build/generated 下的生成源目录(深度 ≤2 的子目录)。 */
+    static List<Path> collectGeneratedSourceRoots(Path root) {
+        List<Path> out = new ArrayList<>();
+        Deque<Path> stack = new ArrayDeque<>();
+        stack.push(root);
+        while (!stack.isEmpty()) {
+            Path dir = stack.pop();
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+                for (Path p : ds) {
+                    if (!Files.isDirectory(p)) continue;
+                    String name = p.getFileName().toString();
+                    if (name.startsWith(".") || name.equals("node_modules")) continue;
+                    if (name.equals("target") || name.equals("build")) {
+                        for (String genName : new String[]{"generated-sources", "generated", "generated-test-sources"}) {
+                            Path gen = p.resolve(genName);
+                            if (!Files.isDirectory(gen)) continue;
+                            // generated-sources 下常见 thrift/、protobuf/java/、annotations/ 等一到两层
+                            out.add(gen);
+                            try (DirectoryStream<Path> gs = Files.newDirectoryStream(gen)) {
+                                for (Path g1 : gs) {
+                                    if (!Files.isDirectory(g1)) continue;
+                                    out.add(g1);
+                                    try (DirectoryStream<Path> gs2 = Files.newDirectoryStream(g1)) {
+                                        for (Path g2 : gs2) if (Files.isDirectory(g2)) out.add(g2);
+                                    } catch (IOException ignored) { }
+                                }
+                            } catch (IOException ignored) { }
+                        }
+                    } else if (!SKIP_DIRS.contains(name)) {
+                        stack.push(p);
+                    }
+                }
+            } catch (IOException ignored) { }
+        }
+        return out;
+    }
+
     // ---------- 结构树 ----------
 
     NodeDto buildTree() {
@@ -369,6 +505,7 @@ public class Main {
         for (Map.Entry<String, CompilationUnit> e : units.entrySet()) {
             String relPath = e.getKey();
             CompilationUnit cu = e.getValue();
+            currentFileDeadline = System.nanoTime() + fileBudgetNs;
             NodeDto parent = dirNodeFor(parentOf(relPath), dirNodes);
             String fileName = relPath.contains("/")
                     ? relPath.substring(relPath.lastIndexOf('/') + 1) : relPath;
@@ -465,11 +602,29 @@ public class Main {
         // Spring 控制器:类级 @RequestMapping 作为方法路径前缀
         String basePath = annotationPath(td.getAnnotationByName("RequestMapping").orElse(null));
 
+        // StarRocks 风格入口启发式(纯语法):
+        // 1) thrift RPC 服务:实现 X.Iface 的类,其 public 实例方法是 RPC 入口;
+        // 2) 自研 HTTP Action:父类简单名以 Action 结尾且类内有 execute* 方法
+        String rpcService = null;
+        boolean actionBase = false;
+        if (td instanceof ClassOrInterfaceDeclaration cls && !cls.isInterface()) {
+            for (ClassOrInterfaceType t : cls.getImplementedTypes()) {
+                if (t.getNameAsString().equals("Iface")) {
+                    rpcService = t.getScope().map(ClassOrInterfaceType::getNameAsString).orElse(simple);
+                }
+            }
+            boolean extendsAction = cls.getExtendedTypes().stream()
+                    .anyMatch(t -> t.getNameAsString().endsWith("Action"));
+            boolean hasExecute = td.getMethods().stream()
+                    .anyMatch(m -> m.getNameAsString().startsWith("execute") && m.isPublic());
+            actionBase = extendsAction && hasExecute;
+        }
+
         for (BodyDeclaration<?> member : td.getMembers()) {
             if (member instanceof TypeDeclaration<?> nested) {
                 collectType(relPath, pkg, nested, node, qual, index);
             } else if (member instanceof CallableDeclaration<?> callable) {
-                collectCallable(relPath, qual, callable, node, index, basePath);
+                collectCallable(relPath, qual, callable, node, index, basePath, rpcService, actionBase);
             }
         }
     }
@@ -533,7 +688,8 @@ public class Main {
     }
 
     void collectCallable(String relPath, String classQual, CallableDeclaration<?> cd,
-                         NodeDto parent, List<PosEntry> index, String basePath) {
+                         NodeDto parent, List<PosEntry> index, String basePath,
+                         String rpcService, boolean actionBase) {
         String sig = cd.getSignature().asString();     // 如 foo(int, String)
         String id = relPath + "::" + classQual + "." + sig;
         NodeDto node = new NodeDto(id, "function", cd.getNameAsString(), relPath);
@@ -566,10 +722,21 @@ public class Main {
                 entrypoints.add(new EntryDto("main", "",
                         "@Scheduled " + classQual + "." + md.getNameAsString(), id));
             }
+            // thrift RPC 服务实现(X.Iface):public 实例方法由 RPC 框架分发触发
+            if (rpcService != null && md.isPublic() && !md.isStatic()) {
+                entrypoints.add(new EntryDto("rpc", "RPC",
+                        rpcService + "." + md.getNameAsString(), id));
+            }
+            // 自研 HTTP Action(StarRocks BaseAction 系):execute* 方法由 HTTP 服务器分发
+            if (actionBase && md.isPublic() && md.getNameAsString().startsWith("execute")) {
+                entrypoints.add(new EntryDto("http", "ACTION", classQual, id));
+            }
         }
 
         // 全限定签名 -> 节点 id(调用边解析用);增量模式下未变文件复用旧表,跳过昂贵的 resolve
         if (dirtyFiles != null && !dirtyFiles.contains(relPath)) return;
+        // 单文件预算耗尽:跳过声明 resolve,该文件方法退化为只收类级调用边
+        if (System.nanoTime() > currentFileDeadline) return;
         try {
             String qsig;
             if (cd instanceof MethodDeclaration md) qsig = md.resolve().getQualifiedSignature();
@@ -648,26 +815,37 @@ public class Main {
             // 增量模式:未变文件的 call/inherit 边由旧结果合并,跳过昂贵解析
             if (dirtyFiles != null && !dirtyFiles.contains(relPath)) continue;
 
-            cu.findAll(ClassOrInterfaceDeclaration.class).forEach(cls -> {
+            // 单文件符号求解预算:超时后跳过该文件剩余调用解析(退化为已解析的部分 + import 边)
+            long deadline = System.nanoTime() + fileBudgetNs;
+            boolean exceeded = false;
+
+            for (ClassOrInterfaceDeclaration cls : cu.findAll(ClassOrInterfaceDeclaration.class)) {
+                if (System.nanoTime() > deadline) { exceeded = true; break; }
                 String childId = classIdOf(relPath, cls);
-                if (childId == null) return;
+                if (childId == null) continue;
                 cls.getExtendedTypes().forEach(t -> linkInherit(childId, t));
                 cls.getImplementedTypes().forEach(t -> linkInherit(childId, t));
-            });
+            }
 
-            cu.findAll(MethodCallExpr.class).forEach(call -> {
+            for (MethodCallExpr call : cu.findAll(MethodCallExpr.class)) {
+                if (System.nanoTime() > deadline) { exceeded = true; break; }
                 try {
-                    String qsig = call.resolve().getQualifiedSignature();
-                    String targetId = methodSigToId.get(qsig);
+                    var rm = call.resolve();
+                    String targetId = methodSigToId.get(rm.getQualifiedSignature());
+                    if (targetId == null) {
+                        // 跨分片/声明解析失败:降级为指向目标类的类级调用边,不丢跨模块关系
+                        targetId = typeToClassId.get(rm.declaringType().getQualifiedName());
+                    }
                     if (targetId != null) {
                         String src = enclosingId(relPath, call);
                         Integer line = call.getBegin().map(p -> p.line).orElse(null);
                         if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call", line);
                     }
                 } catch (Throwable ignored) { /* 无法解析的调用直接丢弃,不出假边 */ }
-            });
+            }
 
-            cu.findAll(ObjectCreationExpr.class).forEach(nw -> {
+            for (ObjectCreationExpr nw : cu.findAll(ObjectCreationExpr.class)) {
+                if (System.nanoTime() > deadline) { exceeded = true; break; }
                 try {
                     var ctor = nw.resolve();
                     String targetId = methodSigToId.get(ctor.getQualifiedSignature());
@@ -680,17 +858,19 @@ public class Main {
                         if (src != null && !src.equals(targetId)) addEdge(src, targetId, "call", line);
                     }
                 } catch (Throwable ignored) { }
-            });
+            }
 
             // X.class 字面量:类被当值交出(工厂映射/反射注册/返回值)
-            cu.findAll(ClassExpr.class).forEach(ce -> {
+            for (ClassExpr ce : cu.findAll(ClassExpr.class)) {
+                if (System.nanoTime() > deadline) { exceeded = true; break; }
                 try {
                     String qn = ce.getType().resolve().asReferenceType().getQualifiedName();
                     collectFactoryRef(relPath, ce, typeToClassId.get(qn), factoryRefs);
                 } catch (Throwable ignored) { }
-            });
+            }
             // 方法引用:X::new 记到类,X::method 记到具体方法(找不到精确签名退回类)
-            cu.findAll(MethodReferenceExpr.class).forEach(mr -> {
+            for (MethodReferenceExpr mr : cu.findAll(MethodReferenceExpr.class)) {
+                if (System.nanoTime() > deadline) { exceeded = true; break; }
                 try {
                     String targetId = null;
                     if ("new".equals(mr.getIdentifier())) {
@@ -705,7 +885,8 @@ public class Main {
                     }
                     collectFactoryRef(relPath, mr, targetId, factoryRefs);
                 } catch (Throwable ignored) { }
-            });
+            }
+            if (exceeded) budgetSkippedFiles++;
         }
 
         // 延后落边:同 (source,target) 已有真实调用边则跳过,不虚增权重、不污染 via

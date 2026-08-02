@@ -36,6 +36,13 @@ def save_current(data: dict, project_id: str | None = None) -> str:
     global _cache
     pid = store.save_project(data, project_id)
     _cache = data
+    # 懒加载项目:重分析后旧 SQLite 边库作废,预先重建避免首个查询卡顿
+    from . import graph_service
+
+    graph_service.invalidate(pid)
+    graph_service.db_path(pid).unlink(missing_ok=True)
+    if graph_service.is_lazy(data):
+        graph_service.build_db(data, graph_service.db_path(pid))
     return pid
 
 

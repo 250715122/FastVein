@@ -1,9 +1,12 @@
+import type { OutgoingResult, UsagesResult } from "./model";
 import type {
   Analysis,
   CorenessReport,
   FileContent,
   HealthReport,
+  LazyAggEdge,
   ProjectMeta,
+  RawEdge,
   Staleness,
 } from "./types";
 
@@ -217,6 +220,58 @@ export async function aiExplain(payload: {
     const body = await res.json().catch(() => null);
     throw new Error(body?.detail ?? `AI 解读失败: ${res.status}`);
   }
+  return res.json();
+}
+
+// ---------- 大项目懒加载模式:服务端子图查询 ----------
+
+export async function fetchViewEdges(focus: string, expanded: string[]): Promise<LazyAggEdge[]> {
+  const params = new URLSearchParams({ focus });
+  if (expanded.length) params.set("expanded", expanded.join(","));
+  const res = await fetch(`/api/graph/view-edges?${params}`);
+  if (!res.ok) throw new Error(`加载视图边失败: ${res.status}`);
+  const body = (await res.json()) as { edges: LazyAggEdge[] };
+  return body.edges;
+}
+
+export async function fetchEdgeLeaves(
+  source: string,
+  target: string,
+  type: string,
+): Promise<RawEdge[]> {
+  const params = new URLSearchParams({ source, target, type });
+  const res = await fetch(`/api/graph/edge-leaves?${params}`);
+  if (!res.ok) throw new Error(`加载边明细失败: ${res.status}`);
+  const body = (await res.json()) as { leaves: RawEdge[] };
+  return body.leaves;
+}
+
+export async function fetchNodeUsages(
+  node: string,
+): Promise<{ usages: UsagesResult; outgoing: OutgoingResult }> {
+  const res = await fetch(`/api/graph/usages?node=${encodeURIComponent(node)}`);
+  if (!res.ok) throw new Error(`加载用法失败: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchEgo(
+  node: string,
+  depth: number,
+  direction: "out" | "in" | "both",
+): Promise<{ nodes: string[]; edges: RawEdge[]; truncated: boolean }> {
+  const params = new URLSearchParams({ node, depth: String(depth), direction });
+  const res = await fetch(`/api/graph/ego?${params}`);
+  if (!res.ok) throw new Error(`加载调用链失败: ${res.status}`);
+  return res.json();
+}
+
+export async function fetchGraphPath(
+  from: string,
+  to: string,
+): Promise<{ edges: RawEdge[] | null; direction: "forward" | "reverse" }> {
+  const params = new URLSearchParams({ from, to });
+  const res = await fetch(`/api/graph/path?${params}`);
+  if (!res.ok) throw new Error(`路径查询失败: ${res.status}`);
   return res.json();
 }
 

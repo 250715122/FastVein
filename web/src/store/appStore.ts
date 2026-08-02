@@ -5,8 +5,10 @@ import {
   aiOverview,
   fetchAnalysis,
   fetchCoreness,
+  fetchEdgeLeaves,
   fetchFile,
   fetchModuleNotes,
+  fetchViewEdges,
   generateModuleNotes,
   saveModuleNote,
   fetchHealthReport,
@@ -20,6 +22,7 @@ import {
   fileOfNode,
   findNodeAtLine,
   indexTree,
+  lazyToAggEdges,
   type AggEdge,
   type TreeIndex,
 } from "../model";
@@ -159,6 +162,11 @@ interface AppState {
   walkEntryId: string | null;
   walkStepIdx: number;
 
+  /** 懒加载模式:当前焦点层的服务端聚合边(null=尚未加载) */
+  lazyEdges: AggEdge[] | null;
+  /** 懒加载模式:视图边请求进行中 */
+  lazyLoading: boolean;
+
   // --- actions ---
   init: () => Promise<void>;
   setAnalysis: (a: Analysis | null) => void;
@@ -195,6 +203,8 @@ interface AppState {
   closeCtxMenu: () => void;
   openEdgeDetail: (edge: AggEdge) => void;
   closeEdgeDetail: () => void;
+  /** 懒加载模式:按当前焦点/展开状态拉取服务端聚合边 */
+  refreshLazyEdges: () => Promise<void>;
   openUsages: (nodeId: string) => void;
   closeUsages: () => void;
   /** 打开文件并把某一行滚动到高亮位置(边明细跳转调用点用) */
@@ -342,6 +352,8 @@ export const useAppStore = create<AppState>((set, get) => {
     pulse: null,
     walkEntryId: null,
     walkStepIdx: -1,
+    lazyEdges: null,
+    lazyLoading: false,
 
     init: async () => {
       try {
@@ -390,7 +402,13 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setAnalysis: (a) => {
-      set({ analysis: a, idx: a ? indexTree(a.tree) : null, coreness: null, moduleNotes: {} });
+      set({
+        analysis: a,
+        idx: a ? indexTree(a.tree) : null,
+        coreness: null,
+        moduleNotes: {},
+        lazyEdges: null,
+      });
       void get().refreshStaleness();
       if (a) {
         fetchCoreness()
@@ -655,9 +673,39 @@ export const useAppStore = create<AppState>((set, get) => {
     openCtxMenu: (nodeId, x, y) => set({ ctxMenu: { nodeId, x, y } }),
     closeCtxMenu: () => set({ ctxMenu: null }),
 
-    openEdgeDetail: (edge) =>
-      set({ edgeDetail: edge, usagesNodeId: null, entryOpen: false, healthOpen: false }),
+    openEdgeDetail: (edge) => {
+      set({ edgeDetail: edge, usagesNodeId: null, entryOpen: false, healthOpen: false });
+      // 懒加载模式的聚合边不带叶明细,点开时按需拉取
+      if (get().analysis?.lazy && edge.leaves.length === 0) {
+        fetchEdgeLeaves(edge.source, edge.target, edge.type)
+          .then((leaves) => {
+            const cur = get().edgeDetail;
+            if (cur && cur.source === edge.source && cur.target === edge.target) {
+              set({ edgeDetail: { ...cur, leaves } });
+            }
+          })
+          .catch(() => {});
+      }
+    },
     closeEdgeDetail: () => set({ edgeDetail: null }),
+
+    refreshLazyEdges: async () => {
+      const { analysis, focusId, expandedIds } = get();
+      if (!analysis?.lazy) return;
+      set({ lazyLoading: true });
+      try {
+        const list = await fetchViewEdges(focusId, expandedIds);
+        // 请求返回时视图可能已切走,只在焦点/展开未变时落地
+        const s = get();
+        if (s.focusId === focusId && s.expandedIds === expandedIds) {
+          set({ lazyEdges: lazyToAggEdges(list), lazyLoading: false });
+        } else {
+          set({ lazyLoading: false });
+        }
+      } catch {
+        set({ lazyEdges: [], lazyLoading: false });
+      }
+    },
 
     openUsages: (nodeId) =>
       set({ usagesNodeId: nodeId, edgeDetail: null, entryOpen: false, healthOpen: false }),

@@ -13,6 +13,7 @@ from pathlib import Path
 from .. import store
 from ..model import SCHEMA_VERSION
 from ..python_analyzer import analyze_python_project
+from . import java_shard
 from .state import BASE_DIR, DATA_DIR, JAVA_JAR, save_current
 
 # 进度回调:(消息, 百分比或 None)
@@ -87,28 +88,43 @@ def build_java_classpath(root: Path, extra: str = "") -> str:
         jars.extend(str(p) for p in root.glob(pattern) if p.is_file())
 
     if (root / "pom.xml").exists():
-        out = DATA_DIR / "mvn-cp.txt"
-        try:
-            r = subprocess.run(
-                [
-                    "mvn",
-                    "-q",
-                    "-f",
-                    str(root / "pom.xml"),
-                    "dependency:build-classpath",
-                    f"-Dmdep.outputFile={out}",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=180,
-                cwd=str(root),
-            )
-            if r.returncode == 0 and out.exists():
-                cp = out.read_text(encoding="utf-8", errors="replace").strip()
-                if cp:
-                    jars.extend(p for p in cp.split(os.pathsep) if p)
-        except Exception:  # noqa: BLE001 - Maven 不可用时静默降级
-            pass
+        # 按项目缓存 mvn classpath:pom 未变则复用,避免大仓库每次分析都跑 Maven
+        key = store.slugify(root.name, str(root))
+        out = DATA_DIR / f"mvn-cp-{key}.txt"
+        meta = DATA_DIR / f"mvn-cp-{key}.meta"
+        pom_stamp = str(max((p.stat().st_mtime_ns for p in root.glob("**/pom.xml")), default=0))
+        cached = (
+            out.exists() and meta.exists() and meta.read_text(encoding="utf-8").strip() == pom_stamp
+        )
+        if not cached:
+            try:
+                # -am 让 reactor 多模块项目一次性聚合各模块依赖
+                r = subprocess.run(
+                    [
+                        "mvn",
+                        "-q",
+                        "-am",
+                        "-f",
+                        str(root / "pom.xml"),
+                        "dependency:build-classpath",
+                        f"-Dmdep.outputFile={out}",
+                        # reactor 多模块:各模块 classpath 追加写入同一文件
+                        "-Dmdep.appendOutput=true",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=900,
+                    cwd=str(root),
+                )
+                if r.returncode == 0 and out.exists():
+                    meta.write_text(pom_stamp, encoding="utf-8")
+                else:
+                    out.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001 - Maven 不可用时静默降级
+                pass
+        if out.exists():
+            for line in out.read_text(encoding="utf-8", errors="replace").splitlines():
+                jars.extend(p for p in line.strip().split(os.pathsep) if p)
 
     if extra:
         jars.extend(p for p in extra.replace(";", os.pathsep).split(os.pathsep) if p)
@@ -245,11 +261,25 @@ def run_analysis(
         if on_progress:
             on_progress("收集 Java classpath…", None)
         cp = build_java_classpath(root, classpath)
-        can_inc = old is not None and schema_ok and incremental and not force
-        old_json = store.project_path(pid) if can_inc else None
-        data = run_java_analyzer(root, cp, old_json=old_json, on_progress=on_progress)
-        incremental_used = old_json is not None
-        data["file_hashes"] = store.compute_file_hashes(root, "java")
+        java_file_count = sum(1 for _ in store.compute_file_hashes(root, "java"))
+        if java_file_count >= java_shard.SHARD_THRESHOLD:
+            # 大项目:分片并行 + 分片输出即检查点;文件未变的分片自动复用(模块级增量)
+            data = java_shard.run_sharded_java_analysis(
+                root,
+                find_java(),
+                JAVA_JAR,
+                cp,
+                DATA_DIR / "shards" / pid,
+                on_progress=on_progress,
+                force=force,
+            )
+            incremental_used = not force
+        else:
+            can_inc = old is not None and schema_ok and incremental and not force
+            old_json = store.project_path(pid) if can_inc else None
+            data = run_java_analyzer(root, cp, old_json=old_json, on_progress=on_progress)
+            incremental_used = old_json is not None
+            data["file_hashes"] = store.compute_file_hashes(root, "java")
         if cp:
             data["project"]["classpath_jars"] = len(cp.split(os.pathsep))
     elif lang == "typescript":
