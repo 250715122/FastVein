@@ -38,6 +38,20 @@ export default function UsageDrawer() {
     () => (nodeId && analysis && idx ? computeOutgoing(analysis, idx, nodeId) : null),
     [nodeId, analysis, idx],
   );
+  // 子树内的所有静态入口:文件/目录节点也能识别"这是入口文件",不再误报死代码
+  const subtreeEntries = useMemo(() => {
+    if (!nodeId || !analysis || !idx) return [];
+    const root = idx.nodeMap.get(nodeId);
+    const inside = new Set<string>([nodeId]);
+    if (root) {
+      const walk = (n: NonNullable<typeof root>) => {
+        inside.add(n.id);
+        n.children.forEach(walk);
+      };
+      walk(root);
+    }
+    return (analysis.entrypoints ?? []).filter((e) => inside.has(e.node));
+  }, [nodeId, analysis, idx]);
 
   if (!nodeId || !idx || !usages || !outgoing || !analysis) return null;
   const node = idx.nodeMap.get(nodeId);
@@ -71,6 +85,9 @@ export default function UsageDrawer() {
   );
 
   const entry = analysis.entrypoints?.find((e) => e.node === nodeId);
+  // 入口的简短标签:HTTP 显示方法+路由,main 显示触发说明
+  const entryLabel = (e: (typeof subtreeEntries)[number]) =>
+    e.kind === "http" ? `${e.method || "HTTP"} ${e.path}` : e.path || "main";
   const score = coreness?.scores[nodeId];
   const comp = coreness?.components[nodeId];
   const docLines = node?.docstring ? node.docstring.split("\n").slice(0, 3).join("\n") : "";
@@ -95,10 +112,19 @@ export default function UsageDrawer() {
               <span className={`node-icon kind-${node.kind}`}>{kindIcon(node.kind)}</span>
               <span className="detail-name">{node.name}</span>
               <span className="detail-kind">{kindLabel(node.kind)}</span>
-              {entry && (
+              {entry ? (
                 <span className="entry-badge" title={`静态入口:${entry.path}`}>
                   {entry.kind === "http" ? `${entry.method || "HTTP"} 入口` : "main 入口"}
                 </span>
+              ) : (
+                subtreeEntries.length > 0 && (
+                  <span
+                    className="entry-badge"
+                    title={subtreeEntries.map((e) => entryLabel(e)).join("\n")}
+                  >
+                    含 {subtreeEntries.length} 个入口
+                  </span>
+                )
               )}
             </div>
             {moduleNote && <div className="detail-note">{moduleNote.text}</div>}
@@ -196,12 +222,46 @@ export default function UsageDrawer() {
             {usages.importOnly.length > 0 && ` · ${usages.importOnly.length} 个仅导入`})
           </span>
         </section>
-        {usages.total === 0 && (
-          <p className="drawer-empty">
-            未发现项目内引用:
-            {entry
-              ? "这是运行入口,由框架/用户触发。"
-              : "可能是死代码,或仅被框架/反射/项目外代码调用。"}
+        {usages.total === 0 &&
+          (subtreeEntries.length > 0 ? (
+            <>
+              <p className="drawer-empty">
+                这里是{subtreeEntries.some((e) => e.kind === "http") ? " HTTP " : "运行"}
+                入口,由外部请求或框架触发,代码内没有调用方是正常的。
+              </p>
+              <ul className="entry-inline-list">
+                {subtreeEntries.map((e, i) => (
+                  <li key={i}>
+                    <span className={`entry-tag kind-${e.kind}`}>
+                      {e.kind === "http" ? e.method || "HTTP" : "MAIN"}
+                    </span>
+                    <span className="entry-path">{e.kind === "http" ? e.path : entryLabel(e)}</span>
+                    {e.node !== nodeId && (
+                      <button
+                        className="leaf-node inline"
+                        title={e.node}
+                        onClick={() => jumpNode(e.node)}
+                      >
+                        <span className="leaf-name">{nameOf(e.node)}</span>
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="drawer-empty">
+              未发现项目内引用:可能是死代码,或仅被框架/反射/项目外代码调用。
+            </p>
+          ))}
+        {usages.total > 0 && !entry && subtreeEntries.length > 0 && (
+          <p className="usage-hint">
+            另含 {subtreeEntries.length} 个入口(
+            {subtreeEntries
+              .slice(0, 3)
+              .map((e) => entryLabel(e))
+              .join("、")}
+            {subtreeEntries.length > 3 && " 等"}),由外部请求/框架触发
           </p>
         )}
         {usages.groups.map((g) => (

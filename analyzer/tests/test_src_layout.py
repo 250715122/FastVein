@@ -36,9 +36,7 @@ def test_import_edge_records_symbols_and_line(src_layout_analysis: dict) -> None
     )
     assert set(edge.get("symbols", [])) == {"Greeter", "hello"}
     assert edge.get("lines") == [3], "行号应是 import 语句所在行"
-    assert edge.get("ref_lines") == [7, 8, 14], (
-        "使用点应是符号在模块内被引用的行(不含 import 行)"
-    )
+    assert edge.get("ref_lines") == [7, 8, 14], "使用点应是符号在模块内被引用的行(不含 import 行)"
 
 
 def test_cross_package_call_resolved(src_layout_analysis: dict) -> None:
@@ -59,9 +57,7 @@ def test_bare_toplevel_run_is_entrypoint(src_layout_analysis: dict) -> None:
 
 def test_add_job_framework_edge(src_layout_analysis: dict) -> None:
     """add_job(fn) 回调注册应产生 via=task 的框架边,目标函数不再是无上游悬空根。"""
-    via_edges = {
-        (e["source"], e["target"], e.get("via")) for e in src_layout_analysis["edges"]
-    }
+    via_edges = {(e["source"], e["target"], e.get("via")) for e in src_layout_analysis["edges"]}
     assert ("runner.py::main", "runner.py::job_tick", "task") in via_edges
 
 
@@ -70,8 +66,7 @@ def test_factory_class_escape_edge(src_layout_analysis: dict) -> None:
     factory = next(
         e
         for e in src_layout_analysis["edges"]
-        if e["source"] == "app.py::make_greeter_class"
-        and e["target"] == "src/pkg/mod.py::Greeter"
+        if e["source"] == "app.py::make_greeter_class" and e["target"] == "src/pkg/mod.py::Greeter"
     )
     assert factory.get("via") == "factory"
     assert factory.get("confidence") == "heuristic"
@@ -86,3 +81,22 @@ def test_real_call_not_polluted_by_factory(src_layout_analysis: dict) -> None:
         if e["source"] == "app.py::main" and e["target"] == "src/pkg/mod.py::Greeter"
     )
     assert call.get("via") is None
+
+
+def test_include_router_mount_edge(src_layout_analysis: dict) -> None:
+    """include_router(别名导入的 router 变量)应产生 via=mount 的框架边指向来源模块。"""
+    mount = next(
+        e
+        for e in src_layout_analysis["edges"]
+        if e["source"] == "server.py" and e["target"] == "src/pkg/web_api.py" and e.get("via")
+    )
+    assert mount.get("via") == "mount"
+    assert mount.get("confidence") == "heuristic"
+    assert mount.get("lines") == [8], "行号应是 include_router 调用行"
+
+
+def test_router_decorator_entrypoint(src_layout_analysis: dict) -> None:
+    """@router.get 路由函数应识别为 http 入口。"""
+    eps = {(e["kind"], e["node"]) for e in src_layout_analysis["entrypoints"]}
+    assert ("http", "src/pkg/web_api.py::ping") in eps
+    assert ("main", "server.py") not in eps, "顶层 include_router 裸调不应误判为 main 入口"

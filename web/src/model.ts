@@ -59,6 +59,7 @@ export const VIA_LABELS: Record<string, string> = {
   event: "事件/信号",
   mq: "消息队列",
   factory: "工厂/引用",
+  mount: "路由挂载",
 };
 
 export const VIA_DESC: Record<string, string> = {
@@ -67,6 +68,7 @@ export const VIA_DESC: Record<string, string> = {
   event: "经事件/信号(发布-订阅,发送方不直接引用处理函数)",
   mq: "经消息队列 topic(跨服务/跨进程投递)",
   factory: "类作为值被交出(工厂映射/返回值/回调注册),运行时由调用方实例化",
+  mount: "子路由经 include_router 注册进应用,HTTP 请求由框架分发到路由函数",
 };
 
 const NOISE_RE =

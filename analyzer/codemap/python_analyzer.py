@@ -238,6 +238,9 @@ class _ModuleInfo:
         self.symbols: dict[str, str] = {}
         # 本模块名字绑定:name -> ("module", dotted) | ("symbol", node_id)
         self.bindings: dict[str, tuple[str, str]] = {}
+        # 导入绑定名 -> 来源模块 rel path(含 router 等模块级变量,
+        # bindings 只记函数/类,include_router 挂载解析需要它)
+        self.import_sources: dict[str, str] = {}
 
 
 class PythonAnalyzer:
@@ -481,6 +484,7 @@ class PythonAnalyzer:
                         )
                         bound = alias.asname or alias.name.split(".")[0]
                         bound_to_key[bound] = (info.rel, target.rel, "import")
+                        info.import_sources[bound] = target.rel
                     if alias.asname:
                         info.bindings[alias.asname] = ("module", alias.name)
                     else:
@@ -497,16 +501,16 @@ class PythonAnalyzer:
                     # from m import x:x 可能是子模块,也可能是 m 内的符号
                     sub = self.by_dotted.get(f"{module}.{alias.name}" if module else alias.name)
                     if sub is not None:
-                        self._add_edge(
-                            info.rel, sub.rel, "import", line=stmt.lineno, symbol=shown
-                        )
+                        self._add_edge(info.rel, sub.rel, "import", line=stmt.lineno, symbol=shown)
                         info.bindings[bound] = ("module", sub.dotted)
                         bound_to_key[bound] = (info.rel, sub.rel, "import")
+                        info.import_sources[bound] = sub.rel
                     elif mod_info is not None:
                         self._add_edge(
                             info.rel, mod_info.rel, "import", line=stmt.lineno, symbol=shown
                         )
                         bound_to_key[bound] = (info.rel, mod_info.rel, "import")
+                        info.import_sources[bound] = mod_info.rel
                         sym = mod_info.symbols.get(alias.name)
                         if sym:
                             info.bindings[bound] = ("symbol", sym)
@@ -641,9 +645,7 @@ class PythonAnalyzer:
                 for n in ast.walk(expr):
                     if isinstance(n, ast.Call):
                         skip.add(id(n.func))
-                        if isinstance(n.func, ast.Attribute) and isinstance(
-                            n.func.value, ast.Name
-                        ):
+                        if isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name):
                             skip.add(id(n.func.value))
                 for n in ast.walk(expr):
                     if (
@@ -916,6 +918,24 @@ class PythonAnalyzer:
                         if job:
                             analyzer._add_edge(
                                 source, job, "call", "heuristic", line=node.lineno, via="task"
+                            )
+                    elif f.attr == "include_router" and node.args:
+                        # FastAPI app.include_router(router):路由挂载。router 是模块级
+                        # 变量(bindings 只记函数/类),按导入绑定名回溯来源模块连边,
+                        # 让"api.py 被 app.py 装配"在图上可见
+                        arg = node.args[0]
+                        mod_rel: str | None = None
+                        if isinstance(arg, ast.Name):
+                            mod_rel = info.import_sources.get(arg.id)
+                        elif isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name):
+                            b = info.bindings.get(arg.value.id)
+                            if b and b[0] == "module":
+                                mod = analyzer.by_dotted.get(b[1])
+                                if mod:
+                                    mod_rel = mod.rel
+                        if mod_rel and mod_rel != info.rel:
+                            analyzer._add_edge(
+                                source, mod_rel, "call", "heuristic", line=node.lineno, via="mount"
                             )
                 self.generic_visit(node)
 

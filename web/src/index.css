@@ -1328,6 +1328,25 @@ body {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* 节点详情空态里的入口清单(复用入口清单抽屉的 tag/path 样式) */
+.entry-inline-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.entry-inline-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  background: #1a1e2a;
+  border: 1px solid #232838;
+  border-radius: 8px;
+  padding: 6px 10px;
+}
 .leaf-node {
   background: none;
   border: none;
