@@ -1256,12 +1256,77 @@ body {
   border-radius: 8px;
   padding: 8px 10px;
 }
-/* 源 → 目标 两端等宽,箭头恒居中,长名互不挤压 */
-.leaf-pair {
-  display: grid;
-  grid-template-columns: 1fr 18px 1fr;
+/* 文件对分组:重复路径只在组头出现一次 */
+.leaf-group {
+  margin-bottom: 14px;
+}
+.leaf-group-head {
+  color: #6f7889;
+  font-size: 11.5px;
+  line-height: 1.45;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere; /* 长路径可断行,但不从整词中间断 */
+}
+.leaf-group-file {
+  font-family: Consolas, "JetBrains Mono", monospace;
+}
+.leaf-group-head .leaf-arrow {
+  margin: 0 6px;
+}
+/* 两行式端点:源在上,目标缩进在下,方法名是视觉主体 */
+.leaf-ep {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  font-size: 13px;
+  min-width: 0;
+}
+.leaf-ep:hover .leaf-ep-name {
+  text-decoration: underline;
+}
+.leaf-ep-name {
+  color: #8ab4ff;
+  font-weight: 600;
+}
+.leaf-qual {
+  color: #8a8f9d;
+}
+.leaf-ep-arrow {
+  color: #5b6478;
+  margin-right: 6px;
+}
+.leaf-module-tag {
+  margin-left: 6px;
+  color: #6b7280;
+  font-size: 10.5px;
+  border: 1px solid #2c3348;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.leaf-tgt-line {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 4px 10px;
+  margin-top: 3px;
+  padding-left: 6px;
+}
+.leaf-lines-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.leaf-meta {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #232838;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .leaf-node {
   background: none;
@@ -1323,13 +1388,6 @@ body {
 .drawer-resizer:hover,
 .drawer-resizer:active {
   background: #5b8def66;
-}
-.leaf-badges {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
 }
 .leaf-meta-label {
   flex-shrink: 0;
