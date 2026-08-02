@@ -1,5 +1,6 @@
 import { VIA_DESC, VIA_LABELS } from "../model";
 import { useAppStore } from "../store/appStore";
+import { useDrawerWidth } from "./drawerWidth";
 
 const TYPE_LABEL: Record<string, string> = { call: "调用", import: "导入", inherit: "继承" };
 // 行号在不同边类型下的语义
@@ -12,6 +13,7 @@ export default function EdgeDrawer() {
   const close = useAppStore((s) => s.closeEdgeDetail);
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
   const openFileAtLine = useAppStore((s) => s.openFileAtLine);
+  const { width, onResizeStart } = useDrawerWidth();
 
   if (!edge || !idx) return null;
   const nameOf = (id: string) => idx.nodeMap.get(id)?.name ?? id.split("::").pop() ?? id;
@@ -37,15 +39,17 @@ export default function EdgeDrawer() {
     close();
     void openFileAtLine(path, line);
   };
+  // 父路径:方法名 同行显示,父路径灰色、方法名高亮,随面板宽度换行
   const endpoint = (id: string) => (
-    <button className="leaf-node" onClick={() => jumpNode(id)} title={id}>
+    <button className="leaf-node inline" onClick={() => jumpNode(id)} title={id}>
+      {parentOf(id) && <span className="leaf-parent-inline">{parentOf(id)}:</span>}
       <span className="leaf-name">{nameOf(id)}</span>
-      {parentOf(id) && <span className="leaf-parent">{parentOf(id)}</span>}
     </button>
   );
 
   return (
-    <aside className="ai-drawer edge-drawer">
+    <aside className="ai-drawer edge-drawer" style={{ width }}>
+      <div className="drawer-resizer" onPointerDown={onResizeStart} title="拖动调整面板宽度" />
       <div className="ai-head">
         <span className="ai-title">
           边明细:{nameOf(edge.source)} → {nameOf(edge.target)}

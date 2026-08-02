@@ -82,7 +82,14 @@ export default function ContextMenu() {
       <div className="ctx-sep" />
       {item("AI 解读节点", () => openExplain({ node_id: node.id }, `AI 解读:${node.name}`))}
       {item("复制节点 ID", () => void navigator.clipboard.writeText(node.id))}
-      {node.path && item("复制文件路径", () => void navigator.clipboard.writeText(node.path!))}
+      {node.path &&
+        item(node.id.includes("::") ? "复制方法路径" : "复制文件路径", () => {
+          // 方法/类节点带上限定名(Java 签名去掉参数括号):src/Foo.java::Foo.bar
+          const qual = node.id.includes("::")
+            ? "::" + node.id.slice(node.id.indexOf("::") + 2).replace(/\(.*\)$/, "")
+            : "";
+          void navigator.clipboard.writeText(node.path! + qual);
+        })}
     </div>
   );
 }

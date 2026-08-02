@@ -1295,6 +1295,35 @@ body {
   direction: rtl; /* 路径过长时保留末尾(类名/文件名)截断开头 */
   unicode-bidi: plaintext;
 }
+/* 端点行内格式:父路径:方法名 同行同字号,随面板宽度自然换行 */
+.leaf-node.inline {
+  display: inline;
+  word-break: break-all;
+  line-height: 1.5;
+}
+.leaf-node.inline .leaf-name {
+  display: inline;
+  white-space: normal;
+  font-weight: 600;
+}
+.leaf-parent-inline {
+  color: #8a8f9d;
+  font-size: 12px;
+}
+/* 抽屉左缘拖拽手柄 */
+.drawer-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.drawer-resizer:hover,
+.drawer-resizer:active {
+  background: #5b8def66;
+}
 .leaf-badges {
   display: flex;
   justify-content: flex-end;

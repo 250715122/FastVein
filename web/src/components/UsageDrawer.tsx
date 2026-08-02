@@ -8,6 +8,7 @@ import {
   VIA_LABELS,
 } from "../model";
 import { useAppStore } from "../store/appStore";
+import { useDrawerWidth } from "./drawerWidth";
 
 const CORE_COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"];
 
@@ -27,6 +28,7 @@ export default function UsageDrawer() {
   const startWalkthrough = useAppStore((s) => s.startWalkthrough);
   const openExplain = useAppStore((s) => s.openExplain);
   const setPathFrom = useAppStore((s) => s.setPathFrom);
+  const { width, onResizeStart } = useDrawerWidth();
 
   const usages = useMemo(
     () => (nodeId && analysis && idx ? computeUsages(analysis, idx, nodeId) : null),
@@ -60,10 +62,11 @@ export default function UsageDrawer() {
   const jumpLine = (path: string, line: number) => {
     void openFileAtLine(path, line);
   };
+  // 父路径:方法名 同行显示,父路径灰色、方法名高亮,随面板宽度换行
   const endpoint = (id: string) => (
-    <button className="leaf-node" onClick={() => jumpNode(id)} title={id}>
+    <button className="leaf-node inline" onClick={() => jumpNode(id)} title={id}>
+      {parentOf(id) && <span className="leaf-parent-inline">{parentOf(id)}:</span>}
       <span className="leaf-name">{nameOf(id)}</span>
-      {parentOf(id) && <span className="leaf-parent">{parentOf(id)}</span>}
     </button>
   );
 
@@ -76,7 +79,8 @@ export default function UsageDrawer() {
   const nodeFile = node ? (fileOf(nodeId) ?? node.path ?? null) : null;
 
   return (
-    <aside className="ai-drawer edge-drawer usage-drawer">
+    <aside className="ai-drawer edge-drawer usage-drawer" style={{ width }}>
+      <div className="drawer-resizer" onPointerDown={onResizeStart} title="拖动调整面板宽度" />
       <div className="ai-head">
         <span className="ai-title">节点详情:{nameOf(nodeId)}</span>
         <button className="btn" onClick={close}>
