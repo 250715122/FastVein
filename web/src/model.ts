@@ -814,6 +814,90 @@ export function fileOfNode(n: TreeNode): string | null {
   return null;
 }
 
+// ---------- 代码内跳转定义(Ctrl+Click / F12) ----------
+
+/** 节点 id 末段符号名:Java 签名去参数括号,如 a/B.java::B.foo(int) -> foo */
+export function symbolNameOf(id: string): string {
+  const qual = id.includes("::") ? id.slice(id.indexOf("::") + 2) : id;
+  const last = qual.split(".").pop() ?? qual;
+  return last.replace(/\(.*\)$/, "");
+}
+
+/** 行号 -> 该行可跳转的 {词, 目标节点} 候选 */
+export type JumpIndex = Map<number, { word: string; targetId: string }[]>;
+
+/**
+ * 为单个文件建跳转索引:出向 call/inherit 边按调用点行号记目标方法名,
+ * import 边按导入行 + 使用点行号记各符号名(符号能定位到目标文件内的定义节点时用之)。
+ */
+export function buildJumpIndex(edges: RawEdge[], path: string, idx: TreeIndex): JumpIndex {
+  const map: JumpIndex = new Map();
+  const add = (line: number, word: string, targetId: string) => {
+    if (!word) return;
+    let list = map.get(line);
+    if (!list) {
+      list = [];
+      map.set(line, list);
+    }
+    if (!list.some((c) => c.word === word && c.targetId === targetId)) {
+      list.push({ word, targetId });
+    }
+  };
+  const prefix = path + "::";
+  for (const e of edges) {
+    if (e.source !== path && !e.source.startsWith(prefix)) continue;
+    if (!e.lines?.length && !e.ref_lines?.length) continue;
+    if (e.type === "import") {
+      const symbols = e.symbols ?? [];
+      const lines = [...(e.lines ?? []), ...(e.ref_lines ?? [])];
+      for (const ln of lines) {
+        if (symbols.length === 0) {
+          add(ln, symbolNameOf(e.target), e.target);
+          continue;
+        }
+        for (const s of symbols) {
+          const symbolNode = `${e.target}::${s}`;
+          add(ln, s, idx.nodeMap.has(symbolNode) ? symbolNode : e.target);
+        }
+      }
+    } else {
+      const word = symbolNameOf(e.target);
+      for (const ln of e.lines ?? []) add(ln, word, e.target);
+    }
+  }
+  return map;
+}
+
+/** 全局符号名索引(类/函数):兜底跳转用,名字 -> 节点 id 列表 */
+export function buildNameIndex(idx: TreeIndex): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const n of idx.nodeMap.values()) {
+    if (n.kind !== "class" && n.kind !== "function") continue;
+    const list = map.get(n.name);
+    if (list) list.push(n.id);
+    else map.set(n.name, [n.id]);
+  }
+  return map;
+}
+
+/**
+ * 解析跳转目标:优先当前行的边记录(词精确匹配 > 行上唯一候选),
+ * 兜底全局同名类/函数(候选过多视为歧义,返回前 8 个由用户选)。
+ */
+export function resolveJump(
+  jumpIdx: JumpIndex,
+  nameIdx: Map<string, string[]>,
+  line: number,
+  word: string,
+): string[] {
+  const atLine = jumpIdx.get(line) ?? [];
+  const exact = atLine.filter((c) => c.word === word);
+  if (exact.length > 0) return [...new Set(exact.map((c) => c.targetId))];
+  if (atLine.length === 1) return [atLine[0].targetId];
+  const global = nameIdx.get(word) ?? [];
+  return global.slice(0, 8);
+}
+
 export function kindIcon(kind: TreeNode["kind"]): string {
   switch (kind) {
     case "project":
@@ -854,12 +938,13 @@ export const DEFAULT_FILTERS: GraphFilters = {
   hideHeuristic: false,
   skeletonOnly: false,
   showFramework: true,
+  showExternal: true,
   callDepth: 2,
   chainDirection: "out",
 };
 
-// 过滤器 <-> URL hash 的紧凑编码:9 位开关 + 深度 + 方向,如 "110110011-2-out"
-// (兼容旧 6/7/8 位格式:缺省位取默认值;focusSelected 追加在末位)
+// 过滤器 <-> URL hash 的紧凑编码:10 位开关 + 深度 + 方向,如 "1101100111-2-out"
+// (兼容旧 6-9 位格式:缺省位取默认值;showExternal 追加在末位)
 const FILTER_BOOL_KEYS = [
   "hideNoise",
   "showCall",
@@ -870,6 +955,7 @@ const FILTER_BOOL_KEYS = [
   "skeletonOnly",
   "showFramework",
   "focusSelected",
+  "showExternal",
 ] as const;
 
 /** 与默认值一致时返回 null(URL 里省略该参数) */
@@ -881,7 +967,7 @@ export function encodeFilters(f: GraphFilters): string | null {
 }
 
 export function decodeFilters(s: string): GraphFilters | null {
-  const m = /^([01]{6,9})-(\d)-(out|in|both)$/.exec(s);
+  const m = /^([01]{6,10})-(\d)-(out|in|both)$/.exec(s);
   if (!m) return null;
   const f = { ...DEFAULT_FILTERS };
   FILTER_BOOL_KEYS.forEach((k, i) => {
@@ -905,6 +991,10 @@ export interface ViewResult {
   lodHidden?: number;
   /** 边 LOD:超阈值时被省略的低权重聚合边数(提示条用) */
   lodEdgeHidden?: number;
+  /** 文件/类下钻时追加的外部边界文件节点 id(灰色样式区分) */
+  externalIds?: Set<string>;
+  /** 超出每方向上限未显示的外部文件数(提示条用) */
+  externalHidden?: number;
 }
 
 /** 单层最多渲染的节点数(超出按核心度截断,其余走结构树) */
@@ -958,6 +1048,124 @@ export function applySkeleton(
   const kept = new Set(ranked.slice(0, keep).map((n) => n.id));
   if (selectedId) kept.add(selectedId);
   return nodes.filter((n) => kept.has(n.id));
+}
+
+// ---------- 文件/类下钻的外部边界节点 ----------
+
+/** 每方向(调用方/被调方)最多显示的外部文件数 */
+export const BOUNDARY_MAX_PER_DIR = 10;
+
+export interface BoundaryResult {
+  /** 外部文件节点(真实树节点,单击看代码/双击下钻天然可用) */
+  nodes: TreeNode[];
+  edges: AggEdge[];
+  externalIds: Set<string>;
+  /** 超出每方向上限未显示的外部文件数 */
+  externalHidden: number;
+}
+
+/** 焦点是否为文件/类级(下钻后跨文件边有边界叙事价值的层) */
+export function isFileLevelFocus(focus: TreeNode): boolean {
+  return (
+    (focus.kind === "module" || focus.kind === "class" || focus.kind === "function") &&
+    !!focus.path
+  );
+}
+
+/**
+ * 计算焦点子树的外部边界:恰有一端在子树内的边,外部端聚合到其文件级祖先,
+ * 内部端落到当前层锚点;每方向按权重取前 BOUNDARY_MAX_PER_DIR 个外部文件。
+ */
+export function computeBoundary(
+  analysis: Analysis,
+  idx: TreeIndex,
+  focusId: string,
+  filters: GraphFilters,
+  internalVisible: Set<string>,
+): BoundaryResult {
+  const memo = new Map<string, boolean>();
+  const inSubtree = (id: string): boolean => {
+    const c = memo.get(id);
+    if (c !== undefined) return c;
+    let cur: string | undefined = id;
+    let r = false;
+    while (cur !== undefined) {
+      if (cur === focusId) {
+        r = true;
+        break;
+      }
+      cur = idx.parentMap.get(cur);
+    }
+    memo.set(id, r);
+    return r;
+  };
+
+  interface Agg {
+    edge: AggEdge;
+    ext: string;
+    dir: "in" | "out";
+  }
+  const aggs = new Map<string, Agg>();
+  const extWeight: Record<"in" | "out", Map<string, number>> = {
+    in: new Map(),
+    out: new Map(),
+  };
+  for (const e of filterEdgeTypes(analysis.edges, filters)) {
+    const sIn = inSubtree(e.source);
+    const tIn = inSubtree(e.target);
+    if (sIn === tIn) continue;
+    const extEnd = sIn ? e.target : e.source;
+    const intEnd = sIn ? e.source : e.target;
+    const extFile = extEnd.includes("::") ? extEnd.slice(0, extEnd.indexOf("::")) : extEnd;
+    const extNode = idx.nodeMap.get(extFile);
+    if (!extNode) continue;
+    if (filters.hideNoise && isNoiseNode(extNode)) continue;
+    // 内部端落到当前层锚点;端点就是焦点自身(如整模块导入)时无锚点,跳过
+    const anchor = intEnd === focusId ? null : ancestorUnderFocus(intEnd, focusId, idx);
+    if (!anchor || !internalVisible.has(anchor)) continue;
+    const dir: "in" | "out" = sIn ? "out" : "in";
+    const source = dir === "in" ? extFile : anchor;
+    const target = dir === "in" ? anchor : extFile;
+    const key = `${source}\u0000${target}\u0000${e.type}`;
+    let a = aggs.get(key);
+    if (!a) {
+      a = {
+        edge: {
+          source,
+          target,
+          type: e.type,
+          weight: 0,
+          confidence: e.confidence,
+          leaves: [],
+          via: e.via ?? undefined,
+        },
+        ext: extFile,
+        dir,
+      };
+      aggs.set(key, a);
+    }
+    a.edge.weight += e.weight;
+    a.edge.leaves.push(e);
+    if (e.confidence !== "heuristic") a.edge.confidence = e.confidence;
+    if (a.edge.via !== (e.via ?? undefined)) a.edge.via = undefined;
+    extWeight[dir].set(extFile, (extWeight[dir].get(extFile) ?? 0) + e.weight);
+  }
+
+  const topN = (m: Map<string, number>) =>
+    [...m.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, BOUNDARY_MAX_PER_DIR)
+      .map(([f]) => f);
+  const keptExt = new Set([...topN(extWeight.in), ...topN(extWeight.out)]);
+  const allExt = new Set([...extWeight.in.keys(), ...extWeight.out.keys()]);
+  const edges = [...aggs.values()].filter((a) => keptExt.has(a.ext)).map((a) => a.edge);
+  const nodes = [...keptExt].map((f) => idx.nodeMap.get(f)!).filter(Boolean);
+  return {
+    nodes,
+    edges,
+    externalIds: keptExt,
+    externalHidden: allExt.size - keptExt.size,
+  };
 }
 
 export function computeView(
@@ -1043,14 +1251,30 @@ export function computeView(
     edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
   }
   const edgeLod = applyEdgeLod(edges, selectedId);
+  edges = edgeLod.edges;
+  // 文件/类下钻:追加外部调用方/被调方边界节点(边 LOD 之后,不被低频截断挤掉)
+  let externalIds: Set<string> | undefined;
+  let externalHidden = 0;
+  if (!analysis.lazy && filters.showExternal && isFileLevelFocus(focus)) {
+    const visible = new Set(nodes.map((n) => n.id));
+    const b = computeBoundary(analysis, idx, focusId, filters, visible);
+    if (b.nodes.length > 0) {
+      nodes = [...nodes, ...b.nodes];
+      edges = [...edges, ...b.edges];
+    }
+    externalIds = b.externalIds;
+    externalHidden = b.externalHidden;
+  }
   return {
     nodes,
-    edges: edgeLod.edges,
+    edges,
     expandedChildren,
     egoHidden: stats.egoHidden,
     focusHidden,
     lodHidden,
     lodEdgeHidden: edgeLod.hidden,
+    externalIds,
+    externalHidden,
   };
 }
 

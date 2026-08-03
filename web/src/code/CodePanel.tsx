@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
-import { openInIdea } from "../api";
-import { kindIcon } from "../model";
+import { fetchFileEdges, openInIdea } from "../api";
+import {
+  buildJumpIndex,
+  buildNameIndex,
+  findNodeAtLine,
+  kindIcon,
+  resolveJump,
+} from "../model";
 import { useAppStore } from "../store/appStore";
-import type { FileContent } from "../types";
+import type { FileContent, RawEdge } from "../types";
 
 interface CodePanelProps {
   file: FileContent | null;
@@ -47,6 +53,94 @@ export default function CodePanel({
   const recentFiles = useAppStore((s) => s.recentFiles);
   const openFilePath = useAppStore((s) => s.openFilePath);
   const closeRecentFile = useAppStore((s) => s.closeRecentFile);
+  const gotoNodeId = useAppStore((s) => s.gotoNodeId);
+  const openUsages = useAppStore((s) => s.openUsages);
+
+  // ---------- 代码内跳转定义(Ctrl+Click / F12 / Shift+F12) ----------
+  // 多候选选择浮层(同名符号歧义时让用户挑)
+  const [chooser, setChooser] = useState<{
+    x: number;
+    y: number;
+    items: { id: string; label: string; file: string }[];
+  } | null>(null);
+  // 懒加载模式:当前文件的出向边由服务端提供(全量模式直接用 analysis.edges)
+  const [lazyFileEdges, setLazyFileEdges] = useState<{ path: string; edges: RawEdge[] } | null>(
+    null,
+  );
+  const lazyCacheRef = useRef(new Map<string, RawEdge[]>());
+  const filePath = file?.path ?? null;
+  useEffect(() => {
+    if (!analysis?.lazy || !filePath) return;
+    const cached = lazyCacheRef.current.get(filePath);
+    if (cached) {
+      setLazyFileEdges({ path: filePath, edges: cached });
+      return;
+    }
+    let alive = true;
+    fetchFileEdges(filePath)
+      .then((edges) => {
+        lazyCacheRef.current.set(filePath, edges);
+        if (alive) setLazyFileEdges({ path: filePath, edges });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [analysis?.lazy, filePath]);
+
+  const nameIdx = useMemo(() => (idx ? buildNameIndex(idx) : new Map<string, string[]>()), [idx]);
+  const jumpIdx = useMemo(() => {
+    if (!filePath || !idx) return new Map<number, { word: string; targetId: string }[]>();
+    const edges = analysis?.lazy
+      ? lazyFileEdges?.path === filePath
+        ? lazyFileEdges.edges
+        : []
+      : (analysis?.edges ?? []);
+    return buildJumpIndex(edges, filePath, idx);
+  }, [filePath, idx, analysis, lazyFileEdges]);
+
+  // Monaco 回调在挂载时创建一次,用 ref 让闭包始终拿到最新索引/动作
+  const jumpCtxRef = useRef<{
+    tryJump: (line: number, word: string, x: number, y: number) => boolean;
+    findRefs: (line: number, word: string | null) => void;
+  }>({ tryJump: () => false, findRefs: () => {} });
+  useEffect(() => {
+    jumpCtxRef.current = {
+      tryJump: (line, word, x, y) => {
+        if (!idx) return false;
+        const targets = resolveJump(jumpIdx, nameIdx, line, word);
+        if (targets.length === 0) return false;
+        if (targets.length === 1) {
+          gotoNodeId(targets[0]);
+          return true;
+        }
+        setChooser({
+          x,
+          y,
+          items: targets.map((id) => {
+            const n = idx.nodeMap.get(id);
+            return {
+              id,
+              label: n?.name ?? id,
+              file: n?.path ?? id.split("::")[0],
+            };
+          }),
+        });
+        return true;
+      },
+      findRefs: (line, word) => {
+        const f = fileRef.current;
+        if (!f) return;
+        // 词能唯一解析到目标 → 查该目标的引用;否则查光标所在定义节点
+        const targets = word ? resolveJump(jumpIdx, nameIdx, line, word) : [];
+        const nodeId =
+          targets.length === 1
+            ? targets[0]
+            : findNodeAtLine(analysis?.position_index[f.path], line);
+        if (nodeId) openUsages(nodeId);
+      },
+    };
+  });
 
   // 当前文件的大纲:position_index 里的节点条目,按嵌套关系缩进
   const outline = useMemo(() => {
@@ -89,12 +183,56 @@ export default function CodePanel({
     else ed.revealLineInCenter(hl.start);
   };
 
-  const onMount: OnMount = (ed) => {
+  const onMount: OnMount = (ed, monaco) => {
     editorRef.current = ed;
     ed.onMouseDown((e) => {
-      const line = e.target.position?.lineNumber;
+      setChooser(null);
+      const pos = e.target.position;
       const f = fileRef.current;
-      if (line && f) onLineClick(f.path, line);
+      if (!pos || !f) return;
+      if (e.event.ctrlKey || e.event.metaKey) {
+        const word = ed.getModel()?.getWordAtPosition(pos)?.word;
+        if (word && jumpCtxRef.current.tryJump(pos.lineNumber, word, e.event.posx, e.event.posy)) {
+          return;
+        }
+      }
+      onLineClick(f.path, pos.lineNumber);
+    });
+    // 光标处的屏幕坐标(多候选浮层定位用)
+    const screenPos = (pos: { lineNumber: number; column: number }) => {
+      const dom = ed.getDomNode();
+      const sp = ed.getScrolledVisiblePosition(pos);
+      if (!dom || !sp) return { x: 200, y: 200 };
+      const rect = dom.getBoundingClientRect();
+      return { x: rect.left + sp.left, y: rect.top + sp.top + sp.height };
+    };
+    ed.addAction({
+      id: "codemap.gotoDefinition",
+      label: "跳转到定义",
+      keybindings: [monaco.KeyCode.F12],
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1.5,
+      run: (editor) => {
+        const pos = editor.getPosition();
+        if (!pos) return;
+        const word = editor.getModel()?.getWordAtPosition(pos)?.word;
+        if (!word) return;
+        const { x, y } = screenPos(pos);
+        jumpCtxRef.current.tryJump(pos.lineNumber, word, x, y);
+      },
+    });
+    ed.addAction({
+      id: "codemap.findReferences",
+      label: "查看引用",
+      keybindings: [monaco.KeyMod.Shift | monaco.KeyCode.F12],
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1.6,
+      run: (editor) => {
+        const pos = editor.getPosition();
+        if (!pos) return;
+        const word = editor.getModel()?.getWordAtPosition(pos)?.word ?? null;
+        jumpCtxRef.current.findRefs(pos.lineNumber, word);
+      },
     });
     ed.onDidChangeCursorSelection((e) => {
       const s = e.selection;
@@ -199,6 +337,29 @@ export default function CodePanel({
           在 IDEA 中打开
         </button>
       </div>
+      {chooser && (
+        <div
+          className="ctx-menu jump-chooser"
+          style={{ left: chooser.x, top: chooser.y }}
+          onMouseLeave={() => setChooser(null)}
+        >
+          <div className="ctx-title">跳转到…</div>
+          {chooser.items.map((it) => (
+            <button
+              key={it.id}
+              className="ctx-item"
+              title={it.id}
+              onClick={() => {
+                setChooser(null);
+                gotoNodeId(it.id);
+              }}
+            >
+              {it.label}
+              <span className="jump-file">{it.file}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <Editor
         height="100%"
         path={file.path}

@@ -19,6 +19,7 @@ export default function WalkPanel() {
   const setWalkStep = useAppStore((s) => s.setWalkStep);
   const walkJump = useAppStore((s) => s.walkJump);
   const openExplain = useAppStore((s) => s.openExplain);
+  const createStoryFrom = useAppStore((s) => s.createStoryFrom);
 
   const [copied, setCopied] = useState(false);
 
@@ -92,6 +93,23 @@ export default function WalkPanel() {
         </span>
         <button className="btn mini" onClick={onCopySeq} title="复制为 Mermaid sequenceDiagram">
           {copied ? "已复制 ✓" : "时序图"}
+        </button>
+        <button
+          className="btn mini"
+          title="把机器生成的走读步骤变成可编辑的故事线底稿,加上你自己的讲解"
+          onClick={() => {
+            const steps = walk.steps
+              .filter((s) => s.callee)
+              .map((s) => ({
+                node: s.callee!,
+                line: null,
+                text: s.line != null ? `由 ${nameOf(s.caller)} 在 L${s.line} 调用。` : "",
+              }));
+            close();
+            void createStoryFrom(`走读:${entry?.name ?? entryId}`, steps);
+          }}
+        >
+          另存为故事线
         </button>
         <button className="btn mini" onClick={close}>
           关闭

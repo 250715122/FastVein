@@ -76,6 +76,40 @@ export interface LazyAggEdge {
   confidence?: RawEdge["confidence"] | null;
 }
 
+// ---------- 用户理解层(understanding.json) ----------
+
+/** 故事线单步:锚定节点(可选到代码行)+ 用户讲解 */
+export interface StoryStep {
+  node: string;
+  line?: number | null;
+  text: string;
+}
+
+/** 用户手工编排的走读故事线 */
+export interface Story {
+  id: string;
+  title: string;
+  steps: StoryStep[];
+}
+
+/** 命名视图:当前图状态快照(焦点/展开/手动布局) */
+export interface SavedView {
+  id: string;
+  name: string;
+  nodes: string[];
+  positions: Record<string, [number, number]>;
+  labels: string[];
+}
+
+/** 项目级用户理解层数据 */
+export interface Understanding {
+  notes: Record<string, string>;
+  stories: Story[];
+  views: SavedView[];
+  /** 引用了但当前分析树中已不存在的节点 id(重分析后失效锚点) */
+  dead_nodes: string[];
+}
+
 /** 静态识别的框架入口 */
 export interface Entrypoint {
   kind: "http" | "main" | "rpc" | "udf";
@@ -189,6 +223,7 @@ export interface GraphFilters {
   hideHeuristic: boolean; // 隐藏启发式边
   skeletonOnly: boolean; // 只看骨架:仅保留当前层核心度靠前的节点
   showFramework: boolean; // 显示框架隐形边(DI/异步任务/事件/MQ)
+  showExternal: boolean; // 文件/类下钻时显示外部调用方/被调方边界节点
   callDepth: number; // 调用链深度
   chainDirection: ChainDirection; // 调用链方向
 }

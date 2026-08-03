@@ -3,19 +3,27 @@ import {
   activateProject,
   aiExplain,
   aiOverview,
+  createStory,
+  createView,
+  deleteStory,
+  deleteView,
   fetchAnalysis,
   fetchCoreness,
   fetchEdgeLeaves,
   fetchFile,
   fetchModuleNotes,
+  fetchUnderstanding,
   fetchViewEdges,
   generateModuleNotes,
+  putUserNote,
   saveModuleNote,
+  updateStory,
   fetchHealthReport,
   fetchProjects,
   fetchStaleness,
   requestAnalyze,
 } from "../api";
+import { graphPositions } from "../graph/positionsRef";
 import {
   DEFAULT_FILTERS,
   decodeFilters,
@@ -35,7 +43,10 @@ import type {
   ModuleNote,
   ProjectMeta,
   Staleness,
+  Story,
+  StoryStep,
   TreeNode,
+  Understanding,
   ViewMode,
 } from "../types";
 
@@ -167,6 +178,18 @@ interface AppState {
   /** 懒加载模式:视图边请求进行中 */
   lazyLoading: boolean;
 
+  /** 用户理解层:笔记/故事线/自定义视图(项目级持久化) */
+  understanding: Understanding | null;
+  /** 顶栏「理解」面板开关 */
+  understandingOpen: boolean;
+  /** 正在编辑的故事线 id(null=不在编辑态) */
+  editingStoryId: string | null;
+  /** 正在播放的故事线 id 与当前步(-1=未开始) */
+  playingStoryId: string | null;
+  storyStepIdx: number;
+  /** 应用命名视图时待恢复的手动布局(GraphPanel 消费后清除) */
+  pendingViewPositions: Record<string, [number, number]> | null;
+
   // --- actions ---
   init: () => Promise<void>;
   setAnalysis: (a: Analysis | null) => void;
@@ -242,6 +265,30 @@ interface AppState {
   /** 人工改写单条标注(空文本=删除) */
   editModuleNote: (nodeId: string, text: string) => Promise<void>;
 
+  // --- 用户理解层 ---
+  loadUnderstanding: () => Promise<void>;
+  toggleUnderstandingPanel: () => void;
+  /** 保存节点笔记(空文本=删除),乐观更新 */
+  saveUserNote: (nodeId: string, text: string) => Promise<void>;
+  /** 把节点追加为故事线一步:无编辑中的故事线则先创建一条 */
+  addStepToStory: (nodeId: string, line?: number | null) => Promise<void>;
+  /** 新建故事线(自动走读"另存为"或空白新建) */
+  createStoryFrom: (title: string, steps: StoryStep[]) => Promise<void>;
+  /** 保存故事线全量修改(标题/步骤) */
+  persistStory: (story: Story) => Promise<void>;
+  removeStory: (id: string) => Promise<void>;
+  setEditingStory: (id: string | null) => void;
+  /** 播放故事线:进入第 0 步并联动图码 */
+  playStory: (id: string) => void;
+  stopStory: () => void;
+  /** 跳到故事线第 i 步:图选中+脉冲,代码跳行 */
+  setStoryStep: (i: number) => void;
+  /** 把当前图状态(焦点/展开/手动布局)存为命名视图 */
+  saveCurrentView: (name: string) => Promise<void>;
+  applyView: (id: string) => void;
+  removeView: (id: string) => Promise<void>;
+  clearPendingViewPositions: () => void;
+
   openOverview: (force: boolean) => void;
   openExplain: (
     payload: { path?: string; start_line?: number; end_line?: number; node_id?: string },
@@ -279,6 +326,12 @@ export const useAppStore = create<AppState>((set, get) => {
       recentFiles: [path, ...s.recentFiles.filter((p) => p !== path)].slice(0, MAX_RECENT_FILES),
     }));
   };
+
+  /** URL hash 携带的待播放故事线 id(理解层异步加载完成后消费) */
+  let pendingStoryParam: string | null = null;
+
+  /** 故事线远端保存的防抖计时器(story id -> timer) */
+  const storySaveTimers = new Map<string, number>();
 
   /** 跳转落点脉冲一次,动画播完自动清理 */
   let pulseCounter = 0;
@@ -354,6 +407,12 @@ export const useAppStore = create<AppState>((set, get) => {
     walkStepIdx: -1,
     lazyEdges: null,
     lazyLoading: false,
+    understanding: null,
+    understandingOpen: false,
+    editingStoryId: null,
+    playingStoryId: null,
+    storyStepIdx: -1,
+    pendingViewPositions: null,
 
     init: async () => {
       try {
@@ -379,6 +438,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const flt = params.get("flt");
       const pf = params.get("pf");
       const pt = params.get("pt");
+      const story = params.get("story");
+      if (story) pendingStoryParam = story;
       const patch: Partial<AppState> = {};
       if (m === "structure" || m === "callchain" || m === "data") patch.mode = m;
       if (f && idx.nodeMap.has(f)) patch.focusId = f;
@@ -408,7 +469,13 @@ export const useAppStore = create<AppState>((set, get) => {
         coreness: null,
         moduleNotes: {},
         lazyEdges: null,
+        understanding: null,
+        editingStoryId: null,
+        playingStoryId: null,
+        storyStepIdx: -1,
+        pendingViewPositions: null,
       });
+      if (a) void get().loadUnderstanding();
       void get().refreshStaleness();
       if (a) {
         fetchCoreness()
@@ -798,6 +865,220 @@ export const useAppStore = create<AppState>((set, get) => {
       } else {
         void get().openNodeCode(callee);
       }
+    },
+
+    // ---------- 用户理解层 ----------
+
+    loadUnderstanding: async () => {
+      const u = await fetchUnderstanding().catch(() => null);
+      set({ understanding: u });
+      // URL 分享的故事线:理解层就绪后自动进入播放
+      if (u && pendingStoryParam) {
+        const sid = pendingStoryParam;
+        pendingStoryParam = null;
+        if (u.stories.some((st) => st.id === sid)) get().playStory(sid);
+      }
+    },
+
+    toggleUnderstandingPanel: () =>
+      set((s) => ({
+        understandingOpen: !s.understandingOpen,
+        entryOpen: false,
+        healthOpen: false,
+      })),
+
+    saveUserNote: async (nodeId, text) => {
+      const u = get().understanding;
+      if (u) {
+        const notes = { ...u.notes };
+        if (text.trim()) notes[nodeId] = text;
+        else delete notes[nodeId];
+        set({ understanding: { ...u, notes } });
+      }
+      try {
+        await putUserNote(nodeId, text);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    addStepToStory: async (nodeId, line = null) => {
+      const s = get();
+      const u = s.understanding;
+      const step: StoryStep = { node: nodeId, line, text: "" };
+      const editing = u?.stories.find((st) => st.id === s.editingStoryId);
+      if (u && editing) {
+        const next = { ...editing, steps: [...editing.steps, step] };
+        set({
+          understanding: {
+            ...u,
+            stories: u.stories.map((st) => (st.id === next.id ? next : st)),
+          },
+          understandingOpen: true,
+        });
+        try {
+          await updateStory(next);
+        } catch (e) {
+          console.error(e);
+        }
+        return;
+      }
+      // 没有编辑中的故事线:创建一条并进入编辑态
+      try {
+        const created = await createStory("未命名故事线", [step]);
+        const cur = get().understanding;
+        if (cur) {
+          set({
+            understanding: { ...cur, stories: [...cur.stories, created] },
+            editingStoryId: created.id,
+            understandingOpen: true,
+          });
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    createStoryFrom: async (title, steps) => {
+      try {
+        const created = await createStory(title, steps);
+        const u = get().understanding;
+        if (u) {
+          set({
+            understanding: { ...u, stories: [...u.stories, created] },
+            editingStoryId: created.id,
+            understandingOpen: true,
+          });
+        }
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    persistStory: async (story) => {
+      const u = get().understanding;
+      if (u) {
+        set({
+          understanding: {
+            ...u,
+            stories: u.stories.map((st) => (st.id === story.id ? story : st)),
+          },
+        });
+      }
+      // 编辑器逐键调用:本地即时生效,远端写入防抖合并
+      const prev = storySaveTimers.get(story.id);
+      if (prev != null) window.clearTimeout(prev);
+      storySaveTimers.set(
+        story.id,
+        window.setTimeout(() => {
+          storySaveTimers.delete(story.id);
+          const latest = get().understanding?.stories.find((st) => st.id === story.id);
+          if (latest) updateStory(latest).catch((e) => console.error(e));
+        }, 600),
+      );
+    },
+
+    removeStory: async (id) => {
+      const u = get().understanding;
+      if (u) {
+        set({
+          understanding: { ...u, stories: u.stories.filter((st) => st.id !== id) },
+          editingStoryId: get().editingStoryId === id ? null : get().editingStoryId,
+          playingStoryId: get().playingStoryId === id ? null : get().playingStoryId,
+        });
+      }
+      try {
+        await deleteStory(id);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    setEditingStory: (id) => set({ editingStoryId: id, understandingOpen: id != null }),
+
+    playStory: (id) => {
+      pushHistory();
+      set({
+        playingStoryId: id,
+        storyStepIdx: -1,
+        editingStoryId: null,
+        understandingOpen: false,
+        mode: "structure",
+        walkEntryId: null,
+      });
+      get().setStoryStep(0);
+    },
+
+    stopStory: () => set({ playingStoryId: null, storyStepIdx: -1 }),
+
+    setStoryStep: (i) => {
+      const s = get();
+      const story = s.understanding?.stories.find((st) => st.id === s.playingStoryId);
+      const step = story?.steps[i];
+      if (!story || !step) return;
+      set({ storyStepIdx: i });
+      const { idx } = s;
+      const node = idx?.nodeMap.get(step.node);
+      if (!node || !idx) return;
+      const parent = idx.parentMap.get(step.node);
+      set({ mode: "structure", focusId: parent ?? "root", selectedId: step.node, expandedIds: [] });
+      touchRecentNode(step.node);
+      firePulse(step.node);
+      const path = fileOfNode(node);
+      if (path && step.line != null) {
+        void get().openFileAtLine(path, step.line);
+      } else {
+        void get().openNodeCode(node);
+      }
+    },
+
+    saveCurrentView: async (name) => {
+      const s = get();
+      const nodes = Object.keys(graphPositions.current);
+      const view = {
+        name,
+        nodes: [s.focusId, ...s.expandedIds],
+        positions: { ...graphPositions.current },
+        labels: [],
+      };
+      if (!nodes.length) return;
+      try {
+        const created = await createView(view);
+        const u = get().understanding;
+        if (u) set({ understanding: { ...u, views: [...u.views, created] } });
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    applyView: (id) => {
+      const s = get();
+      const view = s.understanding?.views.find((v) => v.id === id);
+      if (!view) return;
+      pushHistory();
+      const [focus, ...expanded] = view.nodes.length ? view.nodes : ["root"];
+      set({
+        mode: "structure",
+        focusId: s.idx?.nodeMap.has(focus) ? focus : "root",
+        expandedIds: expanded.filter((x) => s.idx?.nodeMap.has(x)),
+        selectedId: null,
+        pendingViewPositions: view.positions,
+        understandingOpen: false,
+      });
+    },
+
+    removeView: async (id) => {
+      const u = get().understanding;
+      if (u) set({ understanding: { ...u, views: u.views.filter((v) => v.id !== id) } });
+      try {
+        await deleteView(id);
+      } catch (e) {
+        console.error(e);
+      }
+    },
+
+    clearPendingViewPositions: () => {
+      if (get().pendingViewPositions) set({ pendingViewPositions: null });
     },
 
     swapPath: () => set((s) => ({ pathFrom: s.pathTo, pathTo: s.pathFrom })),

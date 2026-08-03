@@ -305,6 +305,84 @@ def edge_leaves(
     return [_row_edge(r) for r in rows]
 
 
+BOUNDARY_MAX_PER_DIR = 10
+
+
+def boundary(data: dict, project_id: str, focus: str) -> dict[str, Any]:
+    """焦点子树的外部边界:恰有一端在子树内的边,外部端聚合到其文件级祖先,
+    内部端落到焦点孩子层锚点;每方向按权重取前 BOUNDARY_MAX_PER_DIR 个外部文件。"""
+    conn = _connect(project_id, data)
+    parents = _parents(project_id, conn)
+    cond_s, params_s = _subtree_cond("source", focus)
+    cond_t, params_t = _subtree_cond("target", focus)
+
+    def in_sub(x: str) -> bool:
+        cur: str | None = x
+        while cur is not None:
+            if cur == focus:
+                return True
+            cur = parents.get(cur)
+        return False
+
+    agg: dict[tuple[str, str, str], dict[str, Any]] = {}
+    ext_weight: dict[str, dict[str, int]] = {"in": {}, "out": {}}
+    for r in conn.execute(
+        f"SELECT * FROM edges WHERE ({cond_s} AND NOT {cond_t}) OR ({cond_t} AND NOT {cond_s})",
+        params_s + params_t + params_t + params_s,
+    ):
+        e = _row_edge(r)
+        s_in = in_sub(e["source"])
+        ext_end = e["target"] if s_in else e["source"]
+        int_end = e["source"] if s_in else e["target"]
+        ext_file = ext_end.split("::")[0]
+        if int_end == focus:  # 端点是焦点自身(如整模块导入),当前层无锚点
+            continue
+        anchor = _ancestor_under(int_end, focus, parents, set())
+        if anchor is None:
+            continue
+        direction = "out" if s_in else "in"
+        s, t = (anchor, ext_file) if s_in else (ext_file, anchor)
+        key = (s, t, e["type"])
+        cur = agg.get(key)
+        if cur is None:
+            agg[key] = {
+                "source": s,
+                "target": t,
+                "type": e["type"],
+                "weight": e["weight"],
+                "count": 1,
+                "via": e.get("via"),
+                "confidence": e.get("confidence"),
+                "ext": ext_file,
+            }
+        else:
+            cur["weight"] += e["weight"]
+            cur["count"] += 1
+            if cur["via"] != e.get("via"):
+                cur["via"] = None
+            if e.get("confidence") != "heuristic":
+                cur["confidence"] = None
+        ext_weight[direction][ext_file] = ext_weight[direction].get(ext_file, 0) + e["weight"]
+
+    def top(d: dict[str, int]) -> set[str]:
+        return {f for f, _ in sorted(d.items(), key=lambda kv: -kv[1])[:BOUNDARY_MAX_PER_DIR]}
+
+    kept = top(ext_weight["in"]) | top(ext_weight["out"])
+    all_ext = set(ext_weight["in"]) | set(ext_weight["out"])
+    edges = [
+        {k: v for k, v in a.items() if k != "ext"} for a in agg.values() if a["ext"] in kept
+    ]
+    return {"edges": edges, "external": sorted(kept), "hidden": len(all_ext) - len(kept)}
+
+
+def file_edges(data: dict, project_id: str, path: str) -> list[dict[str, Any]]:
+    """某文件(含内部成员)的全部出向边,供代码内跳转定义建行号索引。"""
+    conn = _connect(project_id, data)
+    cond_s, params_s = _subtree_cond("source", path)
+    rows = conn.execute(f"SELECT * FROM edges WHERE {cond_s}", params_s)
+    return [_row_edge(r) for r in rows]
+
+
 def usages(data: dict, project_id: str, node_id: str) -> dict[str, Any]:
     """入向反查 + 仅导入差集 + 出向依赖,与前端 computeUsages/computeOutgoing 同构。"""
     conn = _connect(project_id, data)

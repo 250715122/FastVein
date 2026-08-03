@@ -234,6 +234,29 @@ export async function fetchViewEdges(focus: string, expanded: string[]): Promise
   return body.edges;
 }
 
+export interface BoundaryResponse {
+  edges: LazyAggEdge[];
+  /** 外部文件节点 id(每方向按权重取前 10) */
+  external: string[];
+  /** 超出上限未返回的外部文件数 */
+  hidden: number;
+}
+
+export async function fetchBoundary(focus: string): Promise<BoundaryResponse> {
+  const params = new URLSearchParams({ focus });
+  const res = await fetch(`/api/graph/boundary?${params}`);
+  if (!res.ok) throw new Error(`加载外部边界失败: ${res.status}`);
+  return (await res.json()) as BoundaryResponse;
+}
+
+export async function fetchFileEdges(path: string): Promise<RawEdge[]> {
+  const params = new URLSearchParams({ path });
+  const res = await fetch(`/api/graph/file-edges?${params}`);
+  if (!res.ok) throw new Error(`加载文件出向边失败: ${res.status}`);
+  const body = (await res.json()) as { edges: RawEdge[] };
+  return body.edges;
+}
+
 export async function fetchEdgeLeaves(
   source: string,
   target: string,
@@ -273,6 +296,76 @@ export async function fetchGraphPath(
   const res = await fetch(`/api/graph/path?${params}`);
   if (!res.ok) throw new Error(`路径查询失败: ${res.status}`);
   return res.json();
+}
+
+// ---------- 用户理解层:笔记 / 故事线 / 自定义视图 ----------
+
+export async function fetchUnderstanding(): Promise<import("./types").Understanding | null> {
+  const res = await fetch("/api/understanding");
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function putUserNote(node: string, text: string): Promise<Record<string, string>> {
+  const res = await fetch("/api/understanding/notes", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ node, text }),
+  });
+  if (!res.ok) throw new Error("保存笔记失败");
+  const body = (await res.json()) as { notes: Record<string, string> };
+  return body.notes;
+}
+
+export async function createStory(
+  title: string,
+  steps: import("./types").StoryStep[],
+): Promise<import("./types").Story> {
+  const res = await fetch("/api/understanding/stories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, steps }),
+  });
+  if (!res.ok) throw new Error("创建故事线失败");
+  return res.json();
+}
+
+export async function updateStory(story: import("./types").Story): Promise<void> {
+  const res = await fetch(`/api/understanding/stories/${encodeURIComponent(story.id)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: story.title, steps: story.steps }),
+  });
+  if (!res.ok) throw new Error("保存故事线失败");
+}
+
+export async function deleteStory(id: string): Promise<void> {
+  const res = await fetch(`/api/understanding/stories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("删除故事线失败");
+}
+
+export async function createView(view: {
+  name: string;
+  nodes: string[];
+  positions: Record<string, [number, number]>;
+  labels: string[];
+}): Promise<import("./types").SavedView> {
+  const res = await fetch("/api/understanding/views", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(view),
+  });
+  if (!res.ok) throw new Error("保存视图失败");
+  return res.json();
+}
+
+export async function deleteView(id: string): Promise<void> {
+  const res = await fetch(`/api/understanding/views/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("删除视图失败");
 }
 
 /** 预留:IDEA 63342 跳转 */

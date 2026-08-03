@@ -114,6 +114,58 @@ def test_usages_shape(data: dict) -> None:
             assert not ref["source"].startswith(target_file)
 
 
+def test_file_edges(data: dict) -> None:
+    """file_edges 应返回该文件(含成员)的全部出向边,与全量数据手工过滤一致。"""
+    call = next(e for e in data["edges"] if e["type"] == "call" and "::" in e["source"])
+    path = call["source"].split("::")[0]
+    got = graph_service.file_edges(data, PID, path)
+    expect = [
+        e for e in data["edges"] if e["source"] == path or e["source"].startswith(path + "::")
+    ]
+    assert len(got) == len(expect)
+    got_keys = {(e["source"], e["target"], e["type"]) for e in got}
+    for e in expect:
+        assert (e["source"], e["target"], e["type"]) in got_keys
+
+
+def test_boundary(data: dict) -> None:
+    """boundary:恰有一端在焦点子树内;外部端是文件级 id,内部端是焦点的直接孩子。"""
+    tree_ids = _tree_ids(data)
+    # 找一个有跨文件入边的文件作焦点
+    focus = None
+    for e in data["edges"]:
+        sf, tf = e["source"].split("::")[0], e["target"].split("::")[0]
+        if sf != tf and "::" in e["target"] and tf in tree_ids and sf in tree_ids:
+            focus = tf
+            break
+    assert focus
+    r = graph_service.boundary(data, PID, focus)
+    assert r["edges"], "应有边界边"
+    assert r["external"], "应有外部文件"
+    assert r["hidden"] >= 0
+    parents: dict[str, str] = {}
+
+    def walk(n: dict, p: str | None) -> None:
+        if p is not None:
+            parents[n["id"]] = p
+        for c in n.get("children", []):
+            walk(c, n["id"])
+
+    walk(data["tree"], None)
+    ext_set = set(r["external"])
+    for e in r["edges"]:
+        ends = {e["source"], e["target"]}
+        ext = ends & ext_set
+        internal = ends - ext_set
+        assert len(ext) == 1, e
+        assert len(internal) == 1, e
+        # 内部端锚在焦点的直接孩子层
+        assert parents[internal.pop()] == focus, e
+        # 外部端不在焦点子树内
+        x = ext.pop()
+        assert x != focus and not x.startswith(focus + "::")
+
+
 def test_ego_reaches_neighbors(data: dict) -> None:
     call = next(e for e in data["edges"] if e["type"] == "call")
     r = graph_service.ego(data, PID, call["source"], 2, "out")

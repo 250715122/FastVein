@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { marked } from "marked";
 import { fetchNodeUsages } from "../api";
 import {
   computeOutgoing,
@@ -14,6 +15,69 @@ import { useAppStore } from "../store/appStore";
 import { useDrawerWidth } from "./drawerWidth";
 
 const CORE_COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"];
+
+/** 我的笔记:Markdown 编辑/预览,防抖保存(与 AI 标注互补,是完整的人写理解) */
+function UserNoteSection({ nodeId }: { nodeId: string }) {
+  const saved = useAppStore((s) => s.understanding?.notes[nodeId] ?? "");
+  const saveUserNote = useAppStore((s) => s.saveUserNote);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(saved);
+  const [lastNodeId, setLastNodeId] = useState(nodeId);
+  const timer = useRef<number | null>(null);
+
+  // 换选节点时退出编辑态并同步内容(渲染期间调整 state,官方推荐模式)
+  if (lastNodeId !== nodeId) {
+    setLastNodeId(nodeId);
+    setEditing(false);
+    setDraft(saved);
+  }
+
+  const scheduleSave = (text: string) => {
+    setDraft(text);
+    if (timer.current != null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void saveUserNote(nodeId, text), 800);
+  };
+  const flush = () => {
+    if (timer.current != null) {
+      window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    if (draft !== saved) void saveUserNote(nodeId, draft);
+  };
+  const html = useMemo(() => (saved ? (marked.parse(saved) as string) : ""), [saved]);
+
+  return (
+    <section className="usage-group user-note">
+      <div className="usage-target">
+        <span className="usage-group-title" title="用 Markdown 记录你对这个节点的理解,项目级保存">
+          我的笔记
+        </span>
+        <button
+          className="btn mini"
+          onClick={() => {
+            if (editing) flush();
+            else setDraft(saved);
+            setEditing(!editing);
+          }}
+        >
+          {editing ? "完成" : saved ? "编辑" : "写笔记"}
+        </button>
+      </div>
+      {editing ? (
+        <textarea
+          className="note-editor"
+          value={draft}
+          placeholder="支持 Markdown。写下这段代码在做什么、为什么这样设计、坑在哪…"
+          autoFocus
+          onChange={(e) => scheduleSave(e.target.value)}
+          onBlur={flush}
+        />
+      ) : saved ? (
+        <div className="ai-markdown note-preview" dangerouslySetInnerHTML={{ __html: html }} />
+      ) : null}
+    </section>
+  );
+}
 
 /** 节点详情抽屉:单击节点自动展开。概要卡 + 核心度 + 被调用(Find Usages)+ 出向依赖 + 数据字段 + 快捷操作。 */
 export default function UsageDrawer() {
@@ -31,6 +95,7 @@ export default function UsageDrawer() {
   const startWalkthrough = useAppStore((s) => s.startWalkthrough);
   const openExplain = useAppStore((s) => s.openExplain);
   const setPathFrom = useAppStore((s) => s.setPathFrom);
+  const addStepToStory = useAppStore((s) => s.addStepToStory);
   const { width, onResizeStart } = useDrawerWidth();
 
   // 懒加载模式:用法/出向依赖由服务端在 SQLite 上反查(全量边不在浏览器)
@@ -217,9 +282,19 @@ export default function UsageDrawer() {
               >
                 设为路径起点
               </button>
+              <button
+                className="btn mini"
+                title="把该节点追加为故事线的一步(没有编辑中的故事线时自动新建)"
+                onClick={() => void addStepToStory(nodeId)}
+              >
+                添加到故事线
+              </button>
             </div>
           </section>
         )}
+
+        {/* 我的笔记:人写的完整理解(与一句话概念标注互补) */}
+        <UserNoteSection nodeId={nodeId} />
 
         {/* 核心度:它有多重要 */}
         {score != null && (

@@ -17,6 +17,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import type { AggEdge } from "../model";
 import { kindIcon, kindLabel, VIA_LABELS } from "../model";
+import { graphPositions } from "./positionsRef";
 import { useAppStore } from "../store/appStore";
 import type { CorenessReport, EdgeType, TreeNode } from "../types";
 import { layoutLevel, type LevelLayout } from "./layout";
@@ -30,6 +31,8 @@ interface GraphPanelProps {
   pulse?: { id: string; seq: number } | null;
   /** 核心度报告(节点视觉分级 + 悬停构成) */
   coreness?: CorenessReport | null;
+  /** 文件下钻时的外部边界文件节点 id(灰色虚线样式) */
+  externalIds?: Set<string> | null;
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
   onToggleExpand: (node: TreeNode) => void;
@@ -52,6 +55,8 @@ interface CodeNodeData extends Record<string, unknown> {
   /** 核心度分数与构成 [PageRank, fan-in, 入口可达, 热点] */
   coreScore?: number;
   coreComp?: number[];
+  /** 外部边界节点(文件下钻时子树外的调用方/被调方文件) */
+  external?: boolean;
   onToggleExpand?: (node: TreeNode) => void;
 }
 
@@ -60,6 +65,7 @@ const COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const n = data.tree;
   const note = useAppStore((s) => s.moduleNotes[n.id]);
+  const userNote = useAppStore((s) => s.understanding?.notes[n.id]);
   const editModuleNote = useAppStore((s) => s.editModuleNote);
   const drillable = n.children.length > 0;
   const editNote = (e: React.MouseEvent) => {
@@ -72,13 +78,23 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const isData = n.role === "data";
   return (
     <div
-      className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}${tierCls}${isData ? " role-data" : ""}`}
+      className={`code-node kind-${n.kind}${data.selected ? " selected" : ""}${tierCls}${isData ? " role-data" : ""}${data.external ? " external" : ""}`}
     >
       {data.pulseSeq != null && <span key={data.pulseSeq} className="pulse-ring" />}
+      {data.external && (
+        <span className="external-badge" title="外部文件:焦点子树外的调用方/被调方,单击看代码,双击下钻">
+          外部
+        </span>
+      )}
       <Handle type="target" position={Position.Top} className="port" />
       <div className="node-head">
         <span className={`node-icon kind-${n.kind}`}>{isData ? "◈" : kindIcon(n.kind)}</span>
         <span className="node-name">{n.name}</span>
+        {userNote && (
+          <span className="note-badge" title={`我的笔记:${userNote.split("\n")[0]}`}>
+            🔖
+          </span>
+        )}
       </div>
       {note && (
         <div
@@ -195,6 +211,7 @@ function InnerGraph(props: GraphPanelProps) {
     selectedId,
     pulse,
     coreness,
+    externalIds,
     onSelect,
     onDrill,
     onToggleExpand,
@@ -292,6 +309,7 @@ function InnerGraph(props: GraphPanelProps) {
             coreTier: coreTiers.get(l.node.id) ?? null,
             coreScore: coreness?.scores[l.node.id],
             coreComp: coreness?.components[l.node.id],
+            external: externalIds?.has(l.node.id) ?? false,
             onToggleExpand,
           } satisfies CodeNodeData,
         });
@@ -321,7 +339,7 @@ function InnerGraph(props: GraphPanelProps) {
       }
     }
     return out;
-  }, [layout, selectedId, pulse, coreness, coreTiers, onToggleExpand]);
+  }, [layout, selectedId, pulse, coreness, coreTiers, externalIds, onToggleExpand]);
 
   // 受控 nodes 无法响应拖动:镜像到本地 state,由 applyNodeChanges 应用拖动位移。
   // flowNodes 因选中/脉冲等重建但 layout 未变时,保留用户手动拖出的位置;
@@ -343,6 +361,38 @@ function InnerGraph(props: GraphPanelProps) {
     setRfState({ src: flowNodes, srcLayout: layout, nodes: merged });
   }
   const rfNodes = rfState.nodes;
+
+  // 位置镜像:「保存当前视图」从 positionsRef 取快照(非响应式,不触发重渲染)
+  useEffect(() => {
+    graphPositions.current = Object.fromEntries(
+      rfNodes.map((n) => [n.id, [n.position.x, n.position.y] as [number, number]]),
+    );
+  }, [rfNodes]);
+
+  // 应用命名视图存下的手动布局:等目标层布局到位(节点 id 大面积重合)再恢复位置。
+  // 位置合并走"渲染期间调整 state",store 清理放 effect(外部系统更新)
+  const pendingViewPositions = useAppStore((s) => s.pendingViewPositions);
+  const clearPendingViewPositions = useAppStore((s) => s.clearPendingViewPositions);
+  const [appliedPending, setAppliedPending] = useState<typeof pendingViewPositions>(null);
+  if (pendingViewPositions && pendingViewPositions !== appliedPending && rfNodes.length > 0) {
+    const hit = rfNodes.filter((n) => pendingViewPositions[n.id]).length;
+    if (hit / rfNodes.length >= 0.5) {
+      setAppliedPending(pendingViewPositions);
+      setRfState((s) => ({
+        ...s,
+        nodes: s.nodes.map((n) => {
+          const p = pendingViewPositions[n.id];
+          return p ? { ...n, position: { x: p[0], y: p[1] } } : n;
+        }),
+      }));
+    }
+  }
+  useEffect(() => {
+    if (appliedPending && pendingViewPositions === appliedPending) {
+      clearPendingViewPositions();
+      requestAnimationFrame(() => fitView({ padding: 0.15, duration: 300 }));
+    }
+  }, [appliedPending, pendingViewPositions, clearPendingViewPositions, fitView]);
 
   // 密集图降级:标签与小地图是大图渲染的主要开销
   const dense = levelNodes.length > 200 || levelEdges.length > 400;

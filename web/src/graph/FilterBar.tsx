@@ -18,6 +18,11 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
   const analysis = useAppStore((s) => s.analysis);
   const selectedId = useAppStore((s) => s.selectedId);
   const hasCoreness = useAppStore((s) => !!s.coreness);
+  // 焦点是否文件/类级(此时才有"外部关系"开关的意义)
+  const fileFocus = useAppStore((s) => {
+    const f = s.idx?.nodeMap.get(s.focusId);
+    return !!f && (f.kind === "module" || f.kind === "class" || f.kind === "function");
+  });
 
   const [copied, setCopied] = useState(false);
 
@@ -188,6 +193,19 @@ export default function FilterBar({ viewNodes, viewEdges }: FilterBarProps) {
         />
         隐藏启发式边
       </label>
+      {mode === "structure" && fileFocus && (
+        <label
+          className="filter-item"
+          title="显示焦点文件/类之外的调用方与被调方文件(灰色边界节点),呈现 输入→内部流转→输出 完整链路"
+        >
+          <input
+            type="checkbox"
+            checked={filters.showExternal}
+            onChange={(e) => set({ showExternal: e.target.checked })}
+          />
+          外部关系
+        </label>
+      )}
       <label
         className="filter-item"
         title="依赖注入/Celery任务/事件信号/消息队列等框架背后的隐形调用关系"

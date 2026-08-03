@@ -319,6 +319,30 @@ body {
     box-shadow 0.15s;
 }
 
+/* 文件下钻的外部边界节点:灰色虚线弱化,表达"子树之外" */
+.code-node.external {
+  border-style: dashed;
+  border-color: #454c5c;
+  background: #171a23;
+  opacity: 0.82;
+}
+.code-node.external .node-name {
+  color: #9aa1af;
+}
+.external-badge {
+  position: absolute;
+  top: -8px;
+  right: 8px;
+  background: #2a2f3d;
+  color: #9aa1af;
+  border: 1px solid #454c5c;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1;
+  padding: 2px 5px;
+  z-index: 1;
+}
+
 /* 跳转落点脉冲:光环向外扩散两次后消失 */
 .pulse-ring {
   position: absolute;
@@ -1243,6 +1267,19 @@ body {
   background: #232838;
   margin: 4px 6px;
 }
+/* 代码内跳转:多候选浮层 */
+.jump-chooser {
+  max-width: 380px;
+}
+.jump-chooser .jump-file {
+  display: block;
+  color: #6b7280;
+  font-size: 11px;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* ---------- 边明细抽屉 ---------- */
 .edge-summary {
@@ -1984,6 +2021,201 @@ body {
 }
 .data-hint {
   border-top: 1px solid #262b38;
+}
+
+/* ---------- 用户理解层:笔记 / 故事线 / 命名视图 ---------- */
+
+/* 图节点与结构树上的笔记角标 */
+.note-badge {
+  margin-left: 4px;
+  font-size: 10px;
+  line-height: 1;
+}
+.tree-note-mark {
+  font-size: 9px;
+  margin-left: 2px;
+}
+
+/* 节点详情里的"我的笔记" */
+.user-note .usage-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.note-editor {
+  width: 100%;
+  min-height: 110px;
+  resize: vertical;
+  background: #10131b;
+  border: 1px solid #2a3040;
+  border-radius: 6px;
+  color: #d4d9e4;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 8px 10px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.note-editor:focus {
+  outline: none;
+  border-color: #5b8def;
+}
+.note-preview {
+  background: #10131b;
+  border: 1px solid #232837;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+/* 故事线面板(复用 walk-panel 骨架) */
+.story-panel .walk-title {
+  color: #e8b76a;
+}
+.story-narration {
+  padding: 10px 14px;
+  border-bottom: 1px solid #262b38;
+  font-size: 12.5px;
+  max-height: 32%;
+  overflow: auto;
+  background: rgba(35, 32, 22, 0.5);
+}
+.story-title-input {
+  margin: 8px 12px 4px;
+  background: #10131b;
+  border: 1px solid #2a3040;
+  border-radius: 6px;
+  color: #e6e9f0;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 10px;
+}
+.story-title-input:focus {
+  outline: none;
+  border-color: #5b8def;
+}
+.story-edit-steps {
+  overflow: auto;
+}
+.story-edit-step {
+  padding: 8px 12px;
+  border-bottom: 1px solid #1d2230;
+}
+.story-edit-step.dead {
+  opacity: 0.6;
+}
+.story-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.story-step-no {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #2a3040;
+  color: #9aa1af;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.story-step-tools {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex-shrink: 0;
+}
+.story-line-input {
+  width: 52px;
+  background: #10131b;
+  border: 1px solid #2a3040;
+  border-radius: 4px;
+  color: #d4d9e4;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.story-step-text {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  resize: vertical;
+  background: #10131b;
+  border: 1px solid #232837;
+  border-radius: 6px;
+  color: #c9cedb;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 8px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+.story-step-text:focus {
+  outline: none;
+  border-color: #5b8def;
+}
+.walk-step.dead {
+  opacity: 0.55;
+}
+.dead-mark {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #e06c75;
+  background: #2d1e21;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+/* 「理解」汇总面板 */
+.understanding-panel .detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.und-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.und-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #1d2230;
+  font-size: 12.5px;
+}
+.und-item.dead {
+  opacity: 0.6;
+}
+.und-name {
+  font-weight: 600;
+  color: #d4d9e4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.und-meta {
+  flex-shrink: 0;
+  color: #6b7280;
+  font-size: 11px;
+}
+.und-actions {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.und-note-preview {
+  color: #8a8f9d;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 /* ---------- 顶栏响应式:窄屏先收缩搜索框,再隐藏统计信息 ---------- */

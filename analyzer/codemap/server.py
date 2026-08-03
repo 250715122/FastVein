@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import store
-from .routers import ai, analyze, files, graph, health, projects
+from .routers import ai, analyze, files, graph, health, projects, understanding
 from .runtime import FROZEN, bundle_dir
 
 app = FastAPI(title="codemap")
@@ -32,6 +32,7 @@ app.include_router(files.router)
 app.include_router(ai.router)
 app.include_router(health.router)
 app.include_router(graph.router)
+app.include_router(understanding.router)
 
 # 前端构建产物托管(打包模式必有;开发模式下若 web/dist 存在也可直接用后端访问)
 _web_dist = bundle_dir() / "web-dist" if FROZEN else bundle_dir().parent / "web" / "dist"

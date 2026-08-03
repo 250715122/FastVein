@@ -16,6 +16,7 @@ function Row({ node, depth, expanded, toggle }: RowProps) {
   const gotoNode = useAppStore((s) => s.gotoNode);
   const hideNoise = useAppStore((s) => s.filters.hideNoise);
   const note = useAppStore((s) => s.moduleNotes[node.id]);
+  const userNote = useAppStore((s) => s.understanding?.notes[node.id]);
 
   const kids = hideNoise ? node.children.filter((c) => !isNoiseNode(c)) : node.children;
   const open = expanded.has(node.id);
@@ -44,6 +45,11 @@ function Row({ node, depth, expanded, toggle }: RowProps) {
         <button className="tree-label" onClick={() => gotoNode(node)}>
           <span className={`node-icon kind-${node.kind}`}>{kindIcon(node.kind)}</span>
           <span className="tree-name">{node.name}</span>
+          {userNote && (
+            <span className="tree-note-mark" title={`我的笔记:${userNote.split("\n")[0]}`}>
+              🔖
+            </span>
+          )}
           {kids.length > 0 && <span className="tree-count">{kids.length}</span>}
         </button>
       </div>

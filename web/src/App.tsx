@@ -8,7 +8,9 @@ import HealthDrawer from "./components/HealthDrawer";
 import Landing from "./components/Landing";
 import PathBar from "./components/PathBar";
 import StaleBanner from "./components/StaleBanner";
+import StoryPanel from "./components/StoryPanel";
 import TopBar from "./components/TopBar";
+import UnderstandingPanel from "./components/UnderstandingPanel";
 import TourGuide from "./components/TourGuide";
 import TreeSidebar from "./components/TreeSidebar";
 import UsageDrawer from "./components/UsageDrawer";
@@ -16,7 +18,7 @@ import WalkPanel from "./components/WalkPanel";
 import DataPanel from "./components/DataPanel";
 import FilterBar from "./graph/FilterBar";
 import GraphPanel from "./graph/GraphPanel";
-import { fetchEgo, fetchGraphPath } from "./api";
+import { fetchBoundary, fetchEgo, fetchGraphPath, type BoundaryResponse } from "./api";
 import {
   aggregateLeafEdges,
   ancestorUnderFocus,
@@ -27,6 +29,8 @@ import {
   encodeFilters,
   filterEdgeTypes,
   findPath,
+  isFileLevelFocus,
+  lazyToAggEdges,
   type PathResult,
 } from "./model";
 import { useAppStore } from "./store/appStore";
@@ -124,6 +128,30 @@ export default function App() {
     if (lazy && (mode === "structure" || mode === "data")) void refreshLazyEdges();
   }, [lazy, mode, focusId, expandedIds, refreshLazyEdges]);
 
+  // 懒加载模式:文件/类焦点时拉外部边界(带 key 缓存,渲染时按 key 匹配)
+  const boundaryKey = (() => {
+    if (!lazy || mode !== "structure" || !filters.showExternal || !idx) return null;
+    const f = idx.nodeMap.get(focusId);
+    return f && isFileLevelFocus(f) ? focusId : null;
+  })();
+  const [boundaryState, setBoundaryState] = useState<{
+    key: string;
+    data: BoundaryResponse;
+  } | null>(null);
+  useEffect(() => {
+    if (!boundaryKey) return;
+    let alive = true;
+    fetchBoundary(boundaryKey)
+      .then((data) => {
+        if (alive) setBoundaryState({ key: boundaryKey, data });
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [boundaryKey]);
+  const boundaryData = boundaryKey && boundaryState?.key === boundaryKey ? boundaryState.data : null;
+
   // 懒加载模式:调用链走服务端 ego BFS(叶级边回来后本地聚合)。
   // 结果带请求 key 缓存,渲染时按 key 匹配,避免在 effect 里同步清 state
   const egoKey =
@@ -148,9 +176,7 @@ export default function App() {
 
   // 懒加载模式:路径查询走服务端 BFS
   const pathKey = lazy && mode === "path" && pathFrom && pathTo ? `${pathFrom}|${pathTo}` : null;
-  const [pathState, setPathState] = useState<{ key: string; data: PathResult | null } | null>(
-    null,
-  );
+  const [pathState, setPathState] = useState<{ key: string; data: PathResult | null } | null>(null);
   useEffect(() => {
     if (!pathKey || !pathFrom || !pathTo || !idx) return;
     let alive = true;
@@ -170,9 +196,7 @@ export default function App() {
         setPathState({
           key: pathKey,
           data: {
-            nodes: [...nodeIds]
-              .map((id) => idx.nodeMap.get(id))
-              .filter((n): n is TreeNode => !!n),
+            nodes: [...nodeIds].map((id) => idx.nodeMap.get(id)).filter((n): n is TreeNode => !!n),
             edges: aggregateLeafEdges(r.edges),
             direction: r.direction,
           },
@@ -208,7 +232,9 @@ export default function App() {
     if (!lazy) return base;
     // 懒加载:结构视图的边来自服务端聚合,应用过滤器后限定到可见节点
     if (mode === "structure") {
-      const selAnc = selectedId ? (ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId) : null;
+      const selAnc = selectedId
+        ? (ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId)
+        : null;
       const focusMode = filters.focusSelected && !!selectedId && !!selAnc;
       const stats = { egoHidden: 0 };
       let edges = applyLazyFilters(
@@ -243,13 +269,45 @@ export default function App() {
       }
       edges = edges.filter((e) => visible.has(e.source) && visible.has(e.target));
       const edgeLod = applyEdgeLod(edges, selectedId);
+      let finalNodes = nodes;
+      let finalEdges = edgeLod.edges;
+      // 文件/类焦点:合并服务端返回的外部边界(灰色节点 + 跨界聚合边)
+      let externalIds: Set<string> | undefined;
+      let externalHidden = 0;
+      if (boundaryData) {
+        const extSet = new Set(boundaryData.external);
+        const extKept = new Set<string>();
+        const bEdges = applyLazyFilters(
+          lazyToAggEdges(boundaryData.edges),
+          { ...filters, egoOnly: false },
+          null,
+          idx,
+        ).filter((e) => {
+          const ext = extSet.has(e.source) ? e.source : e.target;
+          const internal = ext === e.source ? e.target : e.source;
+          if (!visible.has(internal)) return false;
+          extKept.add(ext);
+          return true;
+        });
+        if (extKept.size > 0) {
+          const extNodes = [...extKept]
+            .map((f) => idx.nodeMap.get(f))
+            .filter((n): n is TreeNode => !!n);
+          finalNodes = [...nodes, ...extNodes];
+          finalEdges = [...edgeLod.edges, ...bEdges];
+        }
+        externalIds = extKept;
+        externalHidden = boundaryData.hidden;
+      }
       return {
         ...base,
-        nodes,
-        edges: edgeLod.edges,
+        nodes: finalNodes,
+        edges: finalEdges,
         egoHidden: stats.egoHidden,
         focusHidden,
         lodEdgeHidden: edgeLod.hidden,
+        externalIds,
+        externalHidden,
       };
     }
     if (mode === "callchain" && egoData) {
@@ -284,6 +342,7 @@ export default function App() {
     lazy,
     lazyEdges,
     egoData,
+    boundaryData,
   ]);
 
   // 路径查询结果:path 模式下作为图内容渲染,同时供 PathBar 展示结论
@@ -296,7 +355,8 @@ export default function App() {
   const graphNodes = mode === "path" ? (pathResult?.nodes ?? []) : view.nodes;
   const graphEdges = mode === "path" ? (pathResult?.edges ?? []) : view.edges;
 
-  // 视图状态进 URL:刷新不丢位置,链接可直接分享(含过滤器与路径起终点)
+  // 视图状态进 URL:刷新不丢位置,链接可直接分享(含过滤器、路径起终点与播放中的故事线)
+  const playingStoryId = useAppStore((s) => s.playingStoryId);
   useEffect(() => {
     if (!analysis) return;
     const params = new URLSearchParams();
@@ -309,9 +369,10 @@ export default function App() {
       params.set("pf", pathFrom);
       params.set("pt", pathTo);
     }
+    if (playingStoryId) params.set("story", playingStoryId);
     const hash = params.toString();
     window.history.replaceState(null, "", hash ? `#${hash}` : window.location.pathname);
-  }, [analysis, mode, focusId, selectedId, filters, pathFrom, pathTo]);
+  }, [analysis, mode, focusId, selectedId, filters, pathFrom, pathTo, playingStoryId]);
 
   if (loading) return <div className="center-page">加载中…</div>;
   if (error && !analysis) return <div className="center-page error">{error}</div>;
@@ -355,6 +416,7 @@ export default function App() {
               selectedId={selectedId}
               pulse={pulse}
               coreness={coreness}
+              externalIds={mode === "structure" ? (view.externalIds ?? null) : null}
               onSelect={selectNode}
               onDrill={drillNode}
               onToggleExpand={toggleExpand}
@@ -386,6 +448,12 @@ export default function App() {
               </button>
             </div>
           )}
+          {mode === "structure" && (view.externalHidden ?? 0) > 0 && (
+            <div className="ego-hint">
+              还有 {view.externalHidden}{" "}
+              个外部文件未显示,用节点详情的「被调用/它调用了谁」查看全部
+            </div>
+          )}
           {mode === "structure" &&
             !filters.focusSelected &&
             filters.egoOnly &&
@@ -401,6 +469,7 @@ export default function App() {
               </div>
             )}
           <WalkPanel />
+          <StoryPanel />
           <DataPanel />
           <div className="legend">
             <span title="函数/方法之间的直接调用;线越粗调用次数越多,数字为聚合次数">
@@ -463,6 +532,7 @@ export default function App() {
       <HealthDrawer />
       <EdgeDrawer />
       <UsageDrawer />
+      <UnderstandingPanel />
       <ContextMenu />
     </div>
   );

@@ -34,6 +34,18 @@ def edge_leaves(source: str, target: str, type: str):
     return {"leaves": graph_service.edge_leaves(data, pid, source, target, type)}
 
 
+@router.get("/boundary")
+def boundary(focus: str):
+    data, pid = _current()
+    return graph_service.boundary(data, pid, focus)
+
+
+@router.get("/file-edges")
+def file_edges(path: str):
+    data, pid = _current()
+    return {"edges": graph_service.file_edges(data, pid, path)}
+
+
 @router.get("/usages")
 def usages(node: str):
     data, pid = _current()

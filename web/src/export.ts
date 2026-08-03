@@ -67,6 +67,27 @@ export function buildWalkSequence(steps: WalkStep[], nameOf: (id: string) => str
   return [...head, ...body].join("\n");
 }
 
+/** 故事线导出为 Markdown 导读文档:每步讲解 + 代码锚点 + Mermaid 流程图 */
+export function buildStoryMarkdown(
+  story: import("./types").Story,
+  nameOf: (id: string) => string,
+  fileOf: (id: string) => string | null,
+): string {
+  const lines: string[] = [`# ${story.title}`, ""];
+  story.steps.forEach((s, i) => {
+    const file = fileOf(s.node);
+    const anchor = file ? `\`${file}${s.line != null ? `:${s.line}` : ""}\`` : `\`${s.node}\``;
+    lines.push(`## ${i + 1}. ${nameOf(s.node)}`, "", `位置:${anchor}`, "");
+    if (s.text.trim()) lines.push(s.text.trim(), "");
+  });
+  if (story.steps.length > 1) {
+    const flow = story.steps.map((s, i) => `  s${i}["${escapeLabel(nameOf(s.node))}"]`);
+    const links = story.steps.slice(1).map((_, i) => `  s${i} --> s${i + 1}`);
+    lines.push("## 流程", "", "```mermaid", "flowchart TD", ...flow, ...links, "```", "");
+  }
+  return lines.join("\n");
+}
+
 export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);

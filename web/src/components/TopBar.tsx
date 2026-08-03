@@ -23,6 +23,8 @@ export default function TopBar() {
   const openUsages = useAppStore((s) => s.openUsages);
   const toggleEntryPanel = useAppStore((s) => s.toggleEntryPanel);
   const toggleHealthPanel = useAppStore((s) => s.toggleHealthPanel);
+  const toggleUnderstandingPanel = useAppStore((s) => s.toggleUnderstandingPanel);
+  const understandingOpen = useAppStore((s) => s.understandingOpen);
   const canBack = useAppStore((s) => s.past.length > 0);
   const canForward = useAppStore((s) => s.future.length > 0);
   const goBack = useAppStore((s) => s.goBack);
@@ -212,6 +214,13 @@ export default function TopBar() {
       </button>
       <button className="btn" onClick={toggleHealthPanel} title="死代码 / 循环依赖 / 超大节点">
         代码体检
+      </button>
+      <button
+        className={`btn${understandingOpen ? " active" : ""}`}
+        onClick={toggleUnderstandingPanel}
+        title="沉淀你的理解:节点笔记 / 故事线走读 / 命名视图"
+      >
+        理解
       </button>
       <button className="btn ai" onClick={() => openOverview(false)}>
         AI 总览
