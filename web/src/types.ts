@@ -78,7 +78,7 @@ export interface LazyAggEdge {
 
 /** 静态识别的框架入口 */
 export interface Entrypoint {
-  kind: "http" | "main" | "rpc";
+  kind: "http" | "main" | "rpc" | "udf";
   method: string;
   path: string;
   node: string;

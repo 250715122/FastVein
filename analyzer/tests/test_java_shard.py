@@ -137,3 +137,14 @@ def test_action_entrypoints(merged: dict) -> None:
     assert f"{cls}.execute(Object, Object)" in nodes
     assert f"{cls}.executeGet(Object)" in nodes
     assert f"{cls}.notAnEntry()" not in nodes
+
+
+def test_udf_entrypoints(merged: dict) -> None:
+    """继承 GenericUDF/UDF 系基类的类,evaluate/process 应标为 udf 入口。"""
+    udfs = [e for e in merged["entrypoints"] if e["kind"] == "udf"]
+    nodes = {e["node"] for e in udfs}
+    cls = f"{PKG}/UDFToUpper.java::UDFToUpper"
+    assert f"{cls}.evaluate(Object[])" in nodes
+    assert f"{cls}.initialize(Object[])" not in nodes, "initialize 不算入口方法"
+    assert f"{cls}.getDisplayString(String[])" not in nodes
+    assert all(e["method"] == "UDF" for e in udfs)

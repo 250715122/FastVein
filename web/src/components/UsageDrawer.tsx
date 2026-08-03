@@ -132,7 +132,9 @@ export default function UsageDrawer() {
       ? `${e.method || "HTTP"} ${e.path}`
       : e.kind === "rpc"
         ? `RPC ${e.path}`
-        : e.path || "main";
+        : e.kind === "udf"
+          ? `UDF ${e.path}`
+          : e.path || "main";
   const score = coreness?.scores[nodeId];
   const comp = coreness?.components[nodeId];
   const docLines = node?.docstring ? node.docstring.split("\n").slice(0, 3).join("\n") : "";
@@ -163,7 +165,9 @@ export default function UsageDrawer() {
                     ? `${entry.method || "HTTP"} 入口`
                     : entry.kind === "rpc"
                       ? "RPC 入口"
-                      : "main 入口"}
+                      : entry.kind === "udf"
+                        ? "UDF 入口"
+                        : "main 入口"}
                 </span>
               ) : (
                 subtreeEntries.length > 0 && (
@@ -282,7 +286,13 @@ export default function UsageDrawer() {
                 {subtreeEntries.map((e, i) => (
                   <li key={i}>
                     <span className={`entry-tag kind-${e.kind}`}>
-                      {e.kind === "http" ? e.method || "HTTP" : e.kind === "rpc" ? "RPC" : "MAIN"}
+                      {e.kind === "http"
+                        ? e.method || "HTTP"
+                        : e.kind === "rpc"
+                          ? "RPC"
+                          : e.kind === "udf"
+                            ? "UDF"
+                            : "MAIN"}
                     </span>
                     <span className="entry-path">{e.kind === "http" ? e.path : entryLabel(e)}</span>
                     {e.node !== nodeId && (

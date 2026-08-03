@@ -604,9 +604,11 @@ public class Main {
 
         // StarRocks 风格入口启发式(纯语法):
         // 1) thrift RPC 服务:实现 X.Iface 的类,其 public 实例方法是 RPC 入口;
-        // 2) 自研 HTTP Action:父类简单名以 Action 结尾且类内有 execute* 方法
+        // 2) 自研 HTTP Action:父类简单名以 Action 结尾且类内有 execute* 方法;
+        // 3) Hive UDF 插件:继承 GenericUDF/UDF 系基类,evaluate/process 由 Hive 引擎反射调用
         String rpcService = null;
         boolean actionBase = false;
+        boolean udfBase = false;
         if (td instanceof ClassOrInterfaceDeclaration cls && !cls.isInterface()) {
             for (ClassOrInterfaceType t : cls.getImplementedTypes()) {
                 if (t.getNameAsString().equals("Iface")) {
@@ -618,16 +620,25 @@ public class Main {
             boolean hasExecute = td.getMethods().stream()
                     .anyMatch(m -> m.getNameAsString().startsWith("execute") && m.isPublic());
             actionBase = extendsAction && hasExecute;
+            udfBase = cls.getExtendedTypes().stream()
+                    .anyMatch(t -> UDF_BASE_TYPES.contains(t.getNameAsString()));
         }
 
         for (BodyDeclaration<?> member : td.getMembers()) {
             if (member instanceof TypeDeclaration<?> nested) {
                 collectType(relPath, pkg, nested, node, qual, index);
             } else if (member instanceof CallableDeclaration<?> callable) {
-                collectCallable(relPath, qual, callable, node, index, basePath, rpcService, actionBase);
+                collectCallable(relPath, qual, callable, node, index, basePath, rpcService, actionBase,
+                        udfBase);
             }
         }
     }
+
+    /** Hive UDF 系基类简单名(GenericUDF=标量、GenericUDTF=表、GenericUDAFEvaluator=聚合) */
+    static final Set<String> UDF_BASE_TYPES = Set.of(
+            "GenericUDF", "UDF", "GenericUDTF", "GenericUDAFEvaluator", "UDAF");
+    /** Hive 引擎反射调用的 UDF 入口方法名 */
+    static final Set<String> UDF_ENTRY_METHODS = Set.of("evaluate", "process");
 
     // ---------- 数据对象识别(schema v4) ----------
 
@@ -689,7 +700,7 @@ public class Main {
 
     void collectCallable(String relPath, String classQual, CallableDeclaration<?> cd,
                          NodeDto parent, List<PosEntry> index, String basePath,
-                         String rpcService, boolean actionBase) {
+                         String rpcService, boolean actionBase, boolean udfBase) {
         String sig = cd.getSignature().asString();     // 如 foo(int, String)
         String id = relPath + "::" + classQual + "." + sig;
         NodeDto node = new NodeDto(id, "function", cd.getNameAsString(), relPath);
@@ -730,6 +741,12 @@ public class Main {
             // 自研 HTTP Action(StarRocks BaseAction 系):execute* 方法由 HTTP 服务器分发
             if (actionBase && md.isPublic() && md.getNameAsString().startsWith("execute")) {
                 entrypoints.add(new EntryDto("http", "ACTION", classQual, id));
+            }
+            // Hive UDF 插件:evaluate/process 由 Hive 引擎运行时反射调用,项目内天然无调用方
+            if (udfBase && md.isPublic() && !md.isStatic()
+                    && UDF_ENTRY_METHODS.contains(md.getNameAsString())) {
+                entrypoints.add(new EntryDto("udf", "UDF",
+                        classQual + "." + md.getNameAsString(), id));
             }
         }
 

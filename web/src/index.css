@@ -649,6 +649,10 @@ body {
   background: #3a2c3a;
   color: #ce93d8;
 }
+.entry-tag.kind-udf {
+  background: #3a352c;
+  color: #ffcc80;
+}
 .entry-tag.kind-ai {
   background: #3a2c48;
   color: #c792ea;

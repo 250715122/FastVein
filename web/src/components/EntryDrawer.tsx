@@ -24,12 +24,10 @@ export default function EntryDrawer() {
   if (!open || !analysis) return null;
   const statics = analysis.entrypoints ?? [];
   const aiEntries = analysis.ai?.entries ?? [];
-  const mainEntries = statics.filter(
-    (e) => e.kind !== "http" && e.kind !== "rpc" && isScriptEntry(e.node),
-  );
-  const primary = statics.filter(
-    (e) => e.kind === "http" || e.kind === "rpc" || !isScriptEntry(e.node),
-  );
+  const mainEntries = statics.filter((e) => e.kind === "main" && isScriptEntry(e.node));
+  const primary = statics.filter((e) => e.kind !== "main" || !isScriptEntry(e.node));
+  const tagText = (e: (typeof statics)[number]) =>
+    e.kind === "http" ? e.method || "HTTP" : e.kind === "rpc" ? "RPC" : e.kind === "udf" ? "UDF" : "MAIN";
 
   return (
     <aside className="ai-drawer entry-drawer">
@@ -50,7 +48,7 @@ export default function EntryDrawer() {
           {primary.slice(0, limit).map((e, i) => (
             <li key={i} onClick={() => gotoNodeId(e.node)} title={e.node}>
               <span className={`entry-tag kind-${e.kind}`}>
-                {e.kind === "http" ? e.method || "HTTP" : e.kind === "rpc" ? "RPC" : "MAIN"}
+                {tagText(e)}
               </span>
               <span className="entry-path">{e.path}</span>
               <span className="entry-node">{e.node}</span>
