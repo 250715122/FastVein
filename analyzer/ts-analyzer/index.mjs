@@ -1,5 +1,5 @@
 /**
- * CodeMap TypeScript/JavaScript 静态分析器。
+ * FastVein TypeScript/JavaScript 静态分析器。
  *
  * 用法: node index.mjs <项目根目录> <输出.json>
  *

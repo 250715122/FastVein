@@ -92,7 +92,9 @@ export default function TopBar() {
 
   return (
     <header className="topbar">
-      <span className="brand">CodeMap</span>
+      <span className="brand" title="迅脉:快速理清代码脉络">
+        FastVein
+      </span>
       <div className="nav-history">
         <button className="btn" disabled={!canBack} onClick={goBack} title="后退 (Alt+←)">
           ←

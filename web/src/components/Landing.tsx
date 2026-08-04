@@ -42,8 +42,8 @@ export default function Landing() {
   return (
     <div className="center-page">
       <div className="landing">
-        <h1>CodeMap</h1>
-        <p className="sub">静态分析驱动的源码可视化解读工具</p>
+        <h1>FastVein</h1>
+        <p className="sub">迅脉 · 静态分析驱动,快速理清代码脉络</p>
 
         {projects.length > 0 && (
           <div className="recent-projects">

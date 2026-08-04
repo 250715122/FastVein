@@ -14,7 +14,7 @@ from . import store
 from .routers import ai, analyze, files, graph, health, projects, understanding
 from .runtime import FROZEN, bundle_dir
 
-app = FastAPI(title="codemap")
+app = FastAPI(title="FastVein")
 # 大项目的树/位置索引响应可达数十 MB,gzip 后约 1/8
 app.add_middleware(GZipMiddleware, minimum_size=8192)
 app.add_middleware(

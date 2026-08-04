@@ -1,5 +1,5 @@
 @echo off
-rem CodeMap 打包分发:前端构建 + PyInstaller 单 exe(输出 dist\CodeMap.exe)
+rem FastVein 打包分发:前端构建 + PyInstaller 单 exe(输出 dist\FastVein.exe)
 rem 依赖:Node.js(构建前端)、pip install pyinstaller
 setlocal
 chcp 65001 >nul
@@ -37,14 +37,14 @@ set EXCLUDES=--exclude-module pandas --exclude-module numpy --exclude-module mat
     --exclude-module zope --exclude-module scipy --exclude-module IPython ^
     --exclude-module playwright --exclude-module cryptography --exclude-module bcrypt
 
-python -m PyInstaller --noconfirm --onefile --name CodeMap ^
+python -m PyInstaller --noconfirm --onefile --name FastVein ^
     --distpath ..\dist --workpath ..\build-dist --specpath ..\build-dist ^
     --collect-all jedi --collect-all parso ^
     %EXCLUDES% %ADD_DATA% desktop.py || (echo 打包失败 & exit /b 1)
 
 cd ..
 echo.
-echo 完成:dist\CodeMap.exe
+echo 完成:dist\FastVein.exe
 echo 使用:双击运行,浏览器自动打开 http://127.0.0.1:8765/
 echo       分析数据保存在 exe 同目录的 data\ 下;AI 需在 exe 旁放 .env(OPENAI_API_KEY=...)
 echo       Java 分析需本机 JDK 21;TS/JS 分析需本机 Node.js

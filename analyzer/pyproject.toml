@@ -1,7 +1,7 @@
 [project]
 name = "codemap-analyzer"
 version = "0.1.0"
-description = "CodeMap 静态分析后端"
+description = "FastVein 静态分析后端"
 requires-python = ">=3.11"
 
 [tool.ruff]

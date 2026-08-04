@@ -1,4 +1,4 @@
-# CodeMap - 源码可视化解读工具
+# FastVein(迅脉)—— 快速理清代码脉络的源码可视化工具
 
 以**静态分析为骨架**的源码可视化工具:指定一个仓库(支持 **Python / Java / TypeScript·JavaScript**),得到可逐层下钻的代码结构地图(结构/依赖/调用),左图右码双向联动;大模型只作轻量辅助(总览讲解 + 功能入口识别),细致解读由用户圈选后按需触发。设计详见 [设计方案.md](设计方案.md),操作说明详见 [使用手册.md](使用手册.md),后续改进项详见 [改进建议.md](改进建议.md)。
 
@@ -46,7 +46,7 @@ python -m codemap.cli D:\repos\某个项目 -o data\analysis.json
 
 ## 打包分发
 
-`build_dist.bat` 一键产出 `dist\CodeMap.exe`(约 36MB,需先 `pip install pyinstaller`):前端构建产物由后端静态托管,双击 exe 即启动并自动打开浏览器,分析数据存在 exe 旁的 `data\` 目录。Python 分析开箱即用;Java 分析需本机 JDK 21,TS/JS 分析需本机 Node.js;AI 需在 exe 旁放 `.env`。
+`build_dist.bat` 一键产出 `dist\FastVein.exe`(约 36MB,需先 `pip install pyinstaller`):前端构建产物由后端静态托管,双击 exe 即启动并自动打开浏览器,分析数据存在 exe 旁的 `data\` 目录。Python 分析开箱即用;Java 分析需本机 JDK 21,TS/JS 分析需本机 Node.js;AI 需在 exe 旁放 `.env`。
 
 ## 使用
 
