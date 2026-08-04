@@ -205,6 +205,42 @@ export function applyLazyFilters(
   return out;
 }
 
+/**
+ * 选中节点的出向调用先后顺序:按调用点行号(源码文本顺序)给出向 call 边编号。
+ * 返回 Map,键为 `${source}|${target}|${type}`,值为从 1 开始的序号。
+ * 行号只在同一文件内可比,来源节点为包/项目层(调用点散落多个文件)时不编号;
+ * 懒加载模式聚合边无叶明细拿不到行号,自然返回空表。
+ */
+export function computeCallOrder(
+  edges: AggEdge[],
+  selectedId: string | null,
+  focusId: string,
+  idx: TreeIndex,
+): Map<string, number> {
+  const order = new Map<string, number>();
+  if (!selectedId) return order;
+  const anchor =
+    selectedId === focusId ? focusId : (ancestorUnderFocus(selectedId, focusId, idx) ?? selectedId);
+  const cands: { key: string; line: number }[] = [];
+  for (const e of edges) {
+    if (e.type !== "call") continue;
+    if (e.source !== anchor && e.source !== selectedId) continue;
+    const srcNode = idx.nodeMap.get(e.source);
+    if (!srcNode || srcNode.kind === "package" || srcNode.kind === "project") continue;
+    let min = Infinity;
+    for (const leaf of e.leaves) {
+      for (const ln of leaf.lines ?? []) if (ln < min) min = ln;
+    }
+    if (!Number.isFinite(min)) continue;
+    cands.push({ key: `${e.source}|${e.target}|${e.type}`, line: min });
+  }
+  // 只有一条出向调用时序号没有信息量,不标
+  if (cands.length < 2) return order;
+  cands.sort((a, b) => a.line - b.line);
+  cands.forEach((c, i) => order.set(c.key, i + 1));
+  return order;
+}
+
 /** 叶级边直接聚合(懒加载调用链视图:服务端 BFS 返回叶边,前端聚合渲染)。 */
 export function aggregateLeafEdges(edges: RawEdge[]): AggEdge[] {
   const agg = new Map<string, AggEdge>();

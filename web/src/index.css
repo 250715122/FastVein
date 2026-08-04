@@ -304,13 +304,18 @@ body {
   color: #dbe6ff;
 }
 
-/* ---------- 图节点 ---------- */
+/* ---------- 图节点 ----------
+   类型 → 形状 + 色系双编码:
+   包=文件夹(顶部页签) 文件=折角文档 类=顶部色带卡片 函数=药丸 数据对象=圆柱
+   --kc 为类型主色,统一驱动边框/渐变底色/选中光晕/脉冲/形状配件 */
 .code-node {
+  --kc: #8a8f9d;
+  --bc: color-mix(in srgb, var(--kc) 42%, #2c3242);
   position: relative;
   width: 100%;
   height: 100%;
-  background: #1a1e2a;
-  border: 1.5px solid #2c3242;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--kc) 12%, #1a1e2a), #171b26 72%);
+  border: 1.5px solid var(--bc);
   border-radius: 10px;
   padding: 7px 12px;
   cursor: pointer;
@@ -318,12 +323,80 @@ body {
     border-color 0.15s,
     box-shadow 0.15s;
 }
+.code-node.kind-package {
+  --kc: #d8a657;
+}
+.code-node.kind-module {
+  --kc: #7daea3;
+}
+.code-node.kind-class {
+  --kc: #c678dd;
+}
+.code-node.kind-function {
+  --kc: #5b8def;
+}
 
-/* 文件下钻的外部边界节点:灰色虚线弱化,表达"子树之外" */
+/* 包 = 文件夹:左上页签凸起,左上角收平 */
+.code-node.kind-package {
+  border-radius: 3px 10px 10px 10px;
+}
+.code-node.kind-package::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -1.5px;
+  width: 44px;
+  height: 8px;
+  background: color-mix(in srgb, var(--kc) 26%, #1a1e2a);
+  border: 1.5px solid var(--bc);
+  border-bottom: none;
+  border-radius: 5px 10px 0 0;
+  transition: border-color 0.15s;
+}
+
+/* 文件 = 文档:右上角折角 */
+.code-node.kind-module {
+  border-radius: 10px 3px 10px 10px;
+}
+.code-node.kind-module::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 14px;
+  height: 14px;
+  background: color-mix(in srgb, var(--kc) 45%, #232838);
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+  border-radius: 0 3px 0 4px;
+  opacity: 0.9;
+}
+
+/* 类 = UML 卡片:更方的圆角 + 顶部色带 */
+.code-node.kind-class {
+  border-radius: 6px;
+}
+.code-node.kind-class::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--kc), color-mix(in srgb, var(--kc) 25%, transparent));
+  border-radius: 4.5px 4.5px 0 0;
+  pointer-events: none;
+}
+
+/* 函数 = 药丸(stadium) */
+.code-node.kind-function {
+  border-radius: 999px;
+  padding: 7px 18px;
+}
+
+/* 文件下钻的外部边界节点:灰色虚线弱化,表达"子树之外"(形状跟随自身类型) */
 .code-node.external {
+  --kc: #6b7280;
   border-style: dashed;
-  border-color: #454c5c;
-  background: #171a23;
   opacity: 0.82;
 }
 .code-node.external .node-name {
@@ -343,12 +416,12 @@ body {
   z-index: 1;
 }
 
-/* 跳转落点脉冲:光环向外扩散两次后消失 */
+/* 跳转落点脉冲:光环向外扩散两次后消失(颜色/圆角跟随节点类型) */
 .pulse-ring {
   position: absolute;
   inset: -4px;
-  border: 2px solid #8ab4ff;
-  border-radius: 13px;
+  border: 2px solid var(--kc, #8ab4ff);
+  border-radius: inherit;
   pointer-events: none;
   animation: node-pulse 0.8s ease-out 2;
   opacity: 0;
@@ -364,21 +437,20 @@ body {
   }
 }
 
-/* 核心度视觉分级:当前层前 20% 亮边框+粗名字,前 50% 次之 */
+/* 核心度视觉分级:当前层前 20% 亮边框+粗名字,前 50% 次之(色相仍跟随类型) */
 .code-node.core-hi {
-  border-color: #6d84b8;
-  background: #1e2433;
+  --bc: color-mix(in srgb, var(--kc) 78%, #9fb2d8);
 }
 .code-node.core-hi .node-name {
   font-weight: 700;
   color: #f0f3f9;
 }
 .code-node.core-mid {
-  border-color: #3d4763;
+  --bc: color-mix(in srgb, var(--kc) 58%, #3d4763);
 }
 .code-node.core-hi.selected,
 .code-node.core-mid.selected {
-  border-color: #5b8def;
+  --bc: var(--kc);
 }
 .tip-core {
   margin-top: 5px;
@@ -393,7 +465,8 @@ body {
   margin-top: 2px;
 }
 .code-node:hover {
-  border-color: #4a5268;
+  --bc: color-mix(in srgb, var(--kc) 72%, #4a5268);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
 }
 .expand-btn {
   margin-left: 6px;
@@ -412,16 +485,26 @@ body {
 }
 /* 原图展开的分组框 */
 .code-group {
+  --kc: #5b8def;
   width: 100%;
   height: 100%;
-  background: rgba(91, 141, 239, 0.05);
-  border: 1.5px dashed #3d4566;
+  background: color-mix(in srgb, var(--kc) 5%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--kc) 42%, #3d4566);
   border-radius: 12px;
   cursor: pointer;
 }
+.code-group.kind-package {
+  --kc: #d8a657;
+}
+.code-group.kind-module {
+  --kc: #7daea3;
+}
+.code-group.kind-class {
+  --kc: #c678dd;
+}
 .code-group.selected {
-  border-color: #5b8def;
-  box-shadow: 0 0 0 2px rgba(91, 141, 239, 0.25);
+  border-color: var(--kc);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kc) 25%, transparent);
 }
 .code-group .group-head {
   display: flex;
@@ -437,8 +520,8 @@ body {
   margin-left: auto;
 }
 .code-node.selected {
-  border-color: #5b8def;
-  box-shadow: 0 0 0 3px rgba(91, 141, 239, 0.25);
+  --bc: var(--kc);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--kc) 30%, transparent);
 }
 .node-head {
   display: flex;
@@ -576,18 +659,6 @@ body {
 }
 .node-icon.kind-project {
   color: #e5c07b;
-}
-.code-node.kind-package {
-  border-left: 3px solid #d8a657;
-}
-.code-node.kind-module {
-  border-left: 3px solid #7daea3;
-}
-.code-node.kind-class {
-  border-left: 3px solid #c678dd;
-}
-.code-node.kind-function {
-  border-left: 3px solid #5b8def;
 }
 .port {
   opacity: 0;
@@ -784,8 +855,10 @@ body {
   bottom: 12px;
   z-index: 10;
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   align-items: center;
+  max-width: calc(100% - 70px);
   background: rgba(21, 24, 33, 0.9);
   border: 1px solid #262b38;
   border-radius: 8px;
@@ -814,6 +887,80 @@ body {
 }
 .legend .hint {
   color: #565d6d;
+}
+.legend-sep {
+  width: 1px;
+  height: 14px;
+  background: #2c3242;
+}
+/* 节点形状小样:与图中节点形状/颜色一一对应 */
+.legend .lg-node {
+  position: relative;
+  display: inline-block;
+  width: 17px;
+  height: 11px;
+  border: 1.5px solid;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.legend .lg-pkg {
+  border-color: #d8a657;
+  background: rgba(216, 166, 87, 0.16);
+  border-radius: 1px 3px 3px 3px;
+}
+.legend .lg-pkg::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -1.5px;
+  width: 7px;
+  height: 3px;
+  border: 1.5px solid #d8a657;
+  border-bottom: none;
+  border-radius: 2px 3px 0 0;
+  background: rgba(216, 166, 87, 0.16);
+}
+.legend .lg-mod {
+  border-color: #7daea3;
+  background: rgba(125, 174, 163, 0.16);
+  border-radius: 3px 1px 3px 3px;
+}
+.legend .lg-mod::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 5px;
+  height: 5px;
+  background: rgba(125, 174, 163, 0.7);
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+}
+.legend .lg-cls {
+  border-color: #c678dd;
+  border-top-width: 3px;
+  background: rgba(198, 120, 221, 0.16);
+  border-radius: 2px;
+}
+.legend .lg-fn {
+  border-color: #5b8def;
+  background: rgba(91, 141, 239, 0.16);
+  border-radius: 999px;
+}
+.legend .lg-data {
+  border-color: #7bc47f;
+  background: rgba(123, 196, 127, 0.16);
+  border-radius: 4px;
+}
+.legend .lg-data::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  left: -1.5px;
+  right: -1.5px;
+  height: 5px;
+  border: 1.5px solid #7bc47f;
+  border-radius: 50%;
+  background: #151821;
 }
 
 /* ---------- 代码栏 ---------- */
@@ -1761,6 +1908,25 @@ body {
   color: #c6cdd9;
 }
 
+/* 一键关闭全部文件:固定在标签栏最右 */
+.file-tabs .tabs-close-all {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: center;
+  background: none;
+  border: 1px solid #2c3242;
+  border-radius: 5px;
+  color: #6b7280;
+  font-size: 11px;
+  padding: 2px 8px;
+  margin-bottom: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file-tabs .tabs-close-all:hover {
+  color: #e46a6a;
+  border-color: #5c3a3a;
+}
 .file-tab .tab-close {
   background: none;
   border: none;
@@ -1944,16 +2110,28 @@ body {
   font-size: 12px;
 }
 
-/* ---------- 数据视图 ---------- */
+/* ---------- 数据视图 ----------
+   数据对象 = 圆柱(数据库形):顶部椭圆盖,绿色系,覆盖其原始 kind 形状 */
 .code-node.role-data {
-  border-color: #3f6b4a;
-  background: #17211a;
+  --kc: #7bc47f;
+  border-radius: 12px;
+  padding-top: 10px;
+}
+.code-node.role-data::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: -1.5px;
+  right: -1.5px;
+  height: 12px;
+  background: color-mix(in srgb, var(--kc) 24%, #1a1e2a);
+  border: 1.5px solid var(--bc);
+  border-radius: 50%;
+  clip-path: none;
+  transition: border-color 0.15s;
 }
 .code-node.role-data .node-icon {
   color: #7bc47f;
-}
-.code-node.role-data.selected {
-  border-color: #7bc47f;
 }
 .tip-fields {
   margin-top: 5px;

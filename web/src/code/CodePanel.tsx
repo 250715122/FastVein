@@ -53,6 +53,7 @@ export default function CodePanel({
   const recentFiles = useAppStore((s) => s.recentFiles);
   const openFilePath = useAppStore((s) => s.openFilePath);
   const closeRecentFile = useAppStore((s) => s.closeRecentFile);
+  const closeAllFiles = useAppStore((s) => s.closeAllFiles);
   const gotoNodeId = useAppStore((s) => s.gotoNodeId);
   const openUsages = useAppStore((s) => s.openUsages);
 
@@ -287,6 +288,13 @@ export default function CodePanel({
               </button>
             </span>
           ))}
+          <button
+            className="tabs-close-all"
+            title="关闭所有文件并收起代码区"
+            onClick={() => closeAllFiles()}
+          >
+            全部关闭
+          </button>
         </div>
       )}
       <div className="code-toolbar">

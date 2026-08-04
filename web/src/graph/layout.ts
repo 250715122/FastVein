@@ -23,7 +23,9 @@ export interface LevelLayout {
 }
 
 export function nodeSize(n: TreeNode, noteIds?: Set<string>): { width: number; height: number } {
-  const width = Math.max(150, Math.min(280, n.name.length * 8.5 + 90));
+  // 函数节点为药丸形,两端圆角会吃掉文字空间,额外补偿宽度
+  const pillPad = n.kind === "function" ? 18 : 0;
+  const width = Math.max(150, Math.min(280, n.name.length * 8.5 + 90)) + pillPad;
   // 带概念标注副标题的节点渲染更高,布局尺寸必须跟上,否则分组框会低估高度导致子节点溢出重叠
   const height = noteIds?.has(n.id) ? 72 : 52;
   return { width, height };

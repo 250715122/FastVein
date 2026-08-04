@@ -236,6 +236,8 @@ interface AppState {
   openFilePath: (path: string) => Promise<void>;
   /** 关闭一个文件标签;若关的是当前文件则切到下一个,没有了就清空代码区 */
   closeRecentFile: (path: string) => void;
+  /** 一键关闭所有文件标签并收起代码区(图谱占满) */
+  closeAllFiles: () => void;
   setPathFrom: (id: string) => void;
   runPathTo: (id: string) => void;
   /** 一步到位查路径(Shift+点击) */
@@ -815,6 +817,11 @@ export const useAppStore = create<AppState>((set, get) => {
       } else {
         set({ recentFiles: rest });
       }
+    },
+
+    closeAllFiles: () => {
+      set({ recentFiles: [], file: null, highlight: null });
+      get().setCodeCollapsed(true);
     },
 
     setPathFrom: (id) => set({ pathFrom: id, pathTo: null }),

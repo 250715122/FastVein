@@ -24,6 +24,7 @@ import {
   ancestorUnderFocus,
   applyEdgeLod,
   applyLazyFilters,
+  computeCallOrder,
   computeView,
   focusKeepSet,
   encodeFilters,
@@ -353,7 +354,19 @@ export default function App() {
   const pathResult = lazy ? lazyPath : localPathResult;
 
   const graphNodes = mode === "path" ? (pathResult?.nodes ?? []) : view.nodes;
-  const graphEdges = mode === "path" ? (pathResult?.edges ?? []) : view.edges;
+  const graphEdges = useMemo(
+    () => (mode === "path" ? (pathResult?.edges ?? []) : view.edges),
+    [mode, pathResult, view.edges],
+  );
+
+  // 选中节点的出向调用先后:按调用点行号编号,边标签显示 ①②③(数据视图的边另有语义,不标)
+  const callOrder = useMemo(
+    () =>
+      idx && mode !== "data"
+        ? computeCallOrder(graphEdges, selectedId, focusId, idx)
+        : new Map<string, number>(),
+    [graphEdges, selectedId, focusId, idx, mode],
+  );
 
   // 视图状态进 URL:刷新不丢位置,链接可直接分享(含过滤器、路径起终点与播放中的故事线)
   const playingStoryId = useAppStore((s) => s.playingStoryId);
@@ -417,6 +430,7 @@ export default function App() {
               pulse={pulse}
               coreness={coreness}
               externalIds={mode === "structure" ? (view.externalIds ?? null) : null}
+              callOrder={callOrder}
               onSelect={selectNode}
               onDrill={drillNode}
               onToggleExpand={toggleExpand}
@@ -472,6 +486,22 @@ export default function App() {
           <StoryPanel />
           <DataPanel />
           <div className="legend">
+            <span title="包/目录:文件夹形(顶部页签),琥珀色">
+              <i className="lg-node lg-pkg" /> 包
+            </span>
+            <span title="文件/模块:文档形(右上折角),青绿色">
+              <i className="lg-node lg-mod" /> 文件
+            </span>
+            <span title="类:卡片形(顶部色带),紫色">
+              <i className="lg-node lg-cls" /> 类
+            </span>
+            <span title="函数/方法:药丸形,蓝色">
+              <i className="lg-node lg-fn" /> 函数
+            </span>
+            <span title="核心数据对象:圆柱形(数据库),绿色">
+              <i className="lg-node lg-data" /> 数据
+            </span>
+            <span className="legend-sep" />
             <span title="函数/方法之间的直接调用;线越粗调用次数越多,数字为聚合次数">
               <i className="line call" /> 调用
             </span>

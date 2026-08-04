@@ -33,6 +33,8 @@ interface GraphPanelProps {
   coreness?: CorenessReport | null;
   /** 文件下钻时的外部边界文件节点 id(灰色虚线样式) */
   externalIds?: Set<string> | null;
+  /** 选中节点出向调用的先后序号(键 `${source}|${target}|${type}`,按调用点行号排序) */
+  callOrder?: Map<string, number> | null;
   onSelect: (node: TreeNode) => void;
   onDrill: (node: TreeNode) => void;
   onToggleExpand: (node: TreeNode) => void;
@@ -61,6 +63,28 @@ interface CodeNodeData extends Record<string, unknown> {
 }
 
 const COMP_LABELS = ["依赖枢纽", "被引用", "入口可达", "变更热点"];
+
+/** MiniMap 按节点类型上色,与 --kc 类型色保持一致 */
+const KIND_COLORS: Record<string, string> = {
+  project: "#e5c07b",
+  package: "#d8a657",
+  module: "#7daea3",
+  class: "#c678dd",
+  function: "#5b8def",
+};
+const ORDER_CHARS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
+/** 调用顺序序号显示:1-20 用圆圈数字,更多用 "21." */
+function circledNo(n: number): string {
+  return n >= 1 && n <= 20 ? ORDER_CHARS[n - 1] : `${n}.`;
+}
+
+function minimapColor(node: FlowNode): string {
+  const t = (node.data as { tree?: TreeNode; external?: boolean }).tree;
+  if (!t) return "#2c3242";
+  if ((node.data as { external?: boolean }).external) return "#454c5c";
+  if (t.role === "data") return "#7bc47f";
+  return KIND_COLORS[t.kind] ?? "#8a8f9d";
+}
 
 function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
   const n = data.tree;
@@ -212,6 +236,7 @@ function InnerGraph(props: GraphPanelProps) {
     pulse,
     coreness,
     externalIds,
+    callOrder,
     onSelect,
     onDrill,
     onToggleExpand,
@@ -221,7 +246,53 @@ function InnerGraph(props: GraphPanelProps) {
     onPaneClick,
   } = props;
   const [layout, setLayout] = useState<LevelLayout>({ top: [], groups: new Map() });
-  const { fitView } = useReactFlow();
+  const { fitView, zoomIn, zoomOut, getViewport, setViewport } = useReactFlow();
+
+  // 代码区收起/展开后图谱容器宽度变化,等渲染完成再重新居中适配
+  const codeCollapsed = useAppStore((s) => s.codeCollapsed);
+  const prevCollapsed = useRef(codeCollapsed);
+  useEffect(() => {
+    if (prevCollapsed.current === codeCollapsed) return;
+    prevCollapsed.current = codeCollapsed;
+    const t = window.setTimeout(() => fitView({ padding: 0.15, duration: 300 }), 60);
+    return () => window.clearTimeout(t);
+  }, [codeCollapsed, fitView]);
+
+  // 键盘控制视口:Alt+↑/↓ 缩放,方向键平移(输入框/走读步进等场景让位)
+  useEffect(() => {
+    const PAN_STEP = 120;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable))
+        return;
+      const isArrow = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key);
+      if (!isArrow) return;
+      if (e.altKey) {
+        // Alt+←/→ 保留给历史后退/前进(App 层处理)
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          void zoomIn({ duration: 150 });
+        } else if (e.key === "ArrowDown") {
+          e.preventDefault();
+          void zoomOut({ duration: 150 });
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // 走读/故事线播放中 ↑↓ 是步进导航,平移让位
+      const s = useAppStore.getState();
+      if ((s.walkEntryId || s.playingStoryId) && (e.key === "ArrowUp" || e.key === "ArrowDown"))
+        return;
+      e.preventDefault();
+      const v = getViewport();
+      // 语义:按 → 看画布更右边的内容(内容向左挪)
+      const dx = e.key === "ArrowLeft" ? PAN_STEP : e.key === "ArrowRight" ? -PAN_STEP : 0;
+      const dy = e.key === "ArrowUp" ? PAN_STEP : e.key === "ArrowDown" ? -PAN_STEP : 0;
+      void setViewport({ ...v, x: v.x + dx, y: v.y + dy }, { duration: 100 });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomIn, zoomOut, getViewport, setViewport]);
   // 双击防误触:单击延迟 250ms 生效,窗口内出现双击则取消单击
   const clickTimer = useRef<number | null>(null);
   useEffect(
@@ -419,24 +490,42 @@ function InnerGraph(props: GraphPanelProps) {
               : e.via
                 ? "10 4 2 4"
                 : st.dash;
+        // 选中节点出向调用的先后序号(按调用点行号的静态文本顺序)
+        const ord = callOrder?.get(`${e.source}|${e.target}|${e.type}`);
+        const baseLabel = e.dataRel
+          ? `${e.dataRel === "create" ? "创建" : "读取"}${e.weight > 1 ? ` x${e.weight}` : ""}`
+          : e.type === "call" && e.weight > 1
+            ? `${e.weight}`
+            : undefined;
+        const label = dense
+          ? undefined
+          : ord != null
+            ? `${circledNo(ord)}${baseLabel ? ` ${baseLabel}` : ""}`
+            : baseLabel;
+        const ordTitle =
+          ord != null
+            ? `第 ${ord} 个调用(按调用点行号的静态先后,循环/分支下与运行时可能不同)`
+            : undefined;
+        const kindTitle = e.via
+          ? `框架边:${VIA_LABELS[e.via] ?? e.via}`
+          : e.confidence === "heuristic"
+            ? "启发式边(置信度较低)"
+            : undefined;
         return {
           id: `e${i}`,
           source: e.source,
           target: e.target,
-          label: dense
-            ? undefined
-            : e.dataRel
-              ? `${e.dataRel === "create" ? "创建" : "读取"}${e.weight > 1 ? ` x${e.weight}` : ""}`
-              : e.type === "call" && e.weight > 1
-                ? `${e.weight}`
-                : undefined,
+          label,
           style: {
             stroke,
             strokeDasharray: e.confidence === "heuristic" && !e.dataRel && !e.via ? "2 3" : dash,
             strokeWidth: Math.min(1 + (st.width ?? 0) + Math.log2(e.weight + 1), 3),
             opacity: e.confidence === "heuristic" && !e.dataRel && !e.via ? 0.65 : 1,
           },
-          labelStyle: { fill: "#9aa1af", fontSize: 10 },
+          labelStyle:
+            ord != null
+              ? { fill: "#8ab4ff", fontSize: 11, fontWeight: 700 }
+              : { fill: "#9aa1af", fontSize: 10 },
           labelBgStyle: { fill: "#151821", fillOpacity: 0.85 },
           markerEnd: {
             type: st.open && !e.dataRel && !e.via ? MarkerType.Arrow : MarkerType.ArrowClosed,
@@ -445,14 +534,10 @@ function InnerGraph(props: GraphPanelProps) {
             height: 14,
           },
           animated: false,
-          title: e.via
-            ? `框架边:${VIA_LABELS[e.via] ?? e.via}`
-            : e.confidence === "heuristic"
-              ? "启发式边(置信度较低)"
-              : undefined,
+          title: ordTitle && kindTitle ? `${ordTitle} · ${kindTitle}` : (ordTitle ?? kindTitle),
         };
       }),
-    [levelEdges, dense],
+    [levelEdges, dense, callOrder],
   );
 
   return (
@@ -502,7 +587,9 @@ function InnerGraph(props: GraphPanelProps) {
       colorMode="dark"
     >
       <Background gap={24} size={1.5} />
-      {levelNodes.length <= 500 && <MiniMap pannable zoomable className="minimap" />}
+      {levelNodes.length <= 500 && (
+        <MiniMap pannable zoomable className="minimap" nodeColor={minimapColor} />
+      )}
       <Controls showInteractive={false} />
     </ReactFlow>
   );
