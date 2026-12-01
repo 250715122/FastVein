@@ -1,4 +1,5 @@
 analyzer/.env
+analyzer/.venv/
 analyzer/data/
 analyzer/java-analyzer/target/
 analyzer/shot*.png
