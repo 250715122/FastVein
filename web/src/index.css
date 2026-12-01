@@ -708,6 +708,56 @@ body {
   margin: 4px 0 0;
   white-space: pre-wrap;
 }
+/* 悬停卡片里的人写笔记:与 docstring 分隔,只作预览 */
+.node-tip .tip-note {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #2c3242;
+}
+.node-tip .tip-note-label {
+  color: #e5c07b;
+  font-size: 10px;
+  margin-bottom: 2px;
+}
+/* .node-tip 前缀提权,压过定义在后面的 .ai-markdown 默认字号 */
+.node-tip .tip-note-body {
+  font-size: 11px;
+  line-height: 1.55;
+  color: #b9bfcc;
+  max-height: 128px;
+  overflow: hidden;
+  word-break: break-word;
+  -webkit-mask-image: linear-gradient(#000 76%, transparent);
+  mask-image: linear-gradient(#000 76%, transparent);
+}
+.node-tip .tip-note-body > *:first-child {
+  margin-top: 0;
+}
+.node-tip .tip-note-body > *:last-child {
+  margin-bottom: 0;
+}
+.node-tip .tip-note-body h1,
+.node-tip .tip-note-body h2,
+.node-tip .tip-note-body h3 {
+  font-size: 11px;
+  color: #d7dae0;
+  border-bottom: none;
+  padding-bottom: 0;
+  margin: 0 0 3px;
+}
+.node-tip .tip-note-body p,
+.node-tip .tip-note-body ul,
+.node-tip .tip-note-body ol,
+.node-tip .tip-note-body pre {
+  margin: 0 0 4px;
+}
+.node-tip .tip-note-body ul,
+.node-tip .tip-note-body ol {
+  padding-left: 16px;
+}
+.node-tip .tip-note-body pre {
+  max-height: 64px;
+}
 
 /* ---------- 入口清单 / 体检面板 ---------- */
 .entry-list {

@@ -15,6 +15,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { marked } from "marked";
 import type { AggEdge } from "../model";
 import { kindIcon, kindLabel, VIA_LABELS } from "../model";
 import { graphPositions } from "./positionsRef";
@@ -98,6 +99,10 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
     if (next !== null) void editModuleNote(n.id, next);
   };
   const docLines = n.docstring ? n.docstring.split("\n").slice(0, 3).join("\n") : "";
+  const userNoteHtml = useMemo(
+    () => (userNote ? (marked.parse(userNote) as string) : ""),
+    [userNote],
+  );
   const tierCls = data.coreTier ? ` core-${data.coreTier}` : "";
   const isData = n.role === "data";
   return (
@@ -154,6 +159,16 @@ function CodeNode({ data }: NodeProps<FlowNode<CodeNodeData>>) {
         </div>
         {n.signature && <code className="tip-sig">{n.signature}</code>}
         {docLines && <p className="tip-doc">{docLines}</p>}
+        {userNote && (
+          <div className="tip-note">
+            <div className="tip-note-label">我的笔记</div>
+            {/* 悬停卡片不接鼠标(pointer-events:none),超长只裁切,全文看单击详情 */}
+            <div
+              className="tip-note-body ai-markdown"
+              dangerouslySetInnerHTML={{ __html: userNoteHtml }}
+            />
+          </div>
+        )}
         {isData && n.fields && n.fields.length > 0 && (
           <div className="tip-fields">
             {n.fields.slice(0, 8).map((f) => (
